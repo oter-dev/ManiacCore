@@ -1,0 +1,93 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Client",
+      "presentation": {
+        "group": "Mod Development - ManiacCore",
+        "order": 0
+      },
+      "projectName": "ManiacCore",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@/home/oter/Проекты/Maniac/ManiacCore/build/moddev/clientRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@/home/oter/Проекты/Maniac/ManiacCore/build/moddev/clientRunVmArgs.txt",
+        "-Dfml.modFolders\u003dmaniaccore%%/home/oter/Проекты/Maniac/ManiacCore/bin/main"
+      ],
+      "cwd": "${workspaceFolder}/run",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Data",
+      "presentation": {
+        "group": "Mod Development - ManiacCore",
+        "order": 1
+      },
+      "projectName": "ManiacCore",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@/home/oter/Проекты/Maniac/ManiacCore/build/moddev/dataRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@/home/oter/Проекты/Maniac/ManiacCore/build/moddev/dataRunVmArgs.txt",
+        "-Dfml.modFolders\u003dmaniaccore%%/home/oter/Проекты/Maniac/ManiacCore/bin/main"
+      ],
+      "cwd": "${workspaceFolder}/run",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "GameTestServer",
+      "presentation": {
+        "group": "Mod Development - ManiacCore",
+        "order": 2
+      },
+      "projectName": "ManiacCore",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@/home/oter/Проекты/Maniac/ManiacCore/build/moddev/gameTestServerRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@/home/oter/Проекты/Maniac/ManiacCore/build/moddev/gameTestServerRunVmArgs.txt",
+        "-Dfml.modFolders\u003dmaniaccore%%/home/oter/Проекты/Maniac/ManiacCore/bin/main"
+      ],
+      "cwd": "${workspaceFolder}/run",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    },
+    {
+      "type": "java",
+      "request": "launch",
+      "name": "Server",
+      "presentation": {
+        "group": "Mod Development - ManiacCore",
+        "order": 3
+      },
+      "projectName": "ManiacCore",
+      "mainClass": "net.neoforged.devlaunch.Main",
+      "args": [
+        "@/home/oter/Проекты/Maniac/ManiacCore/build/moddev/serverRunProgramArgs.txt"
+      ],
+      "vmArgs": [
+        "@/home/oter/Проекты/Maniac/ManiacCore/build/moddev/serverRunVmArgs.txt",
+        "-Dfml.modFolders\u003dmaniaccore%%/home/oter/Проекты/Maniac/ManiacCore/bin/main"
+      ],
+      "cwd": "${workspaceFolder}/run/server",
+      "env": {},
+      "console": "internalConsole",
+      "shortenCommandLine": "none"
+    }
+  ]
+}
