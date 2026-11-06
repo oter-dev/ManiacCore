@@ -7,32 +7,37 @@ import net.minecraft.client.KeyMapping
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
+import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
-import net.neoforged.api.distmarker.Dist
-import net.neoforged.bus.api.SubscribeEvent
-import net.neoforged.fml.common.EventBusSubscriber
+import net.minecraft.resources.ResourceLocation
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent
 import net.neoforged.neoforge.client.event.ClientTickEvent
 import org.lwjgl.glfw.GLFW
 
-@EventBusSubscriber(modid = Maniaccore.MOD_ID, value = [Dist.CLIENT])
-object ClientEvents {
+object KeyInputHandler {
     val MENU_KEY = KeyMapping(
         "key.maniaccore.menu",
         InputConstants.Type.KEYSYM,
         GLFW.GLFW_KEY_M,
-        "category.maniaccore.bindings"
+        KeyMapping.Category(ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "maniaccore"))
     )
 
-    @SubscribeEvent
     fun registerKeys(event: RegisterKeyMappingsEvent) {
         event.register(MENU_KEY)
     }
+}
 
-    @SubscribeEvent
+object ClientEvents {
+    private var wasPressed = false
+
     fun onClientTick(event: ClientTickEvent.Post) {
-        while (MENU_KEY.consumeClick()) {
-            Minecraft.getInstance().setScreen(HubScreen())
+        val mc = Minecraft.getInstance()
+        if (mc.player != null) {
+            val isPressed = KeyInputHandler.MENU_KEY.isDown()
+            if (isPressed && !wasPressed) {
+                mc.setScreen(HubScreen())
+            }
+            wasPressed = isPressed
         }
     }
 }
@@ -40,19 +45,16 @@ object ClientEvents {
 class HubScreen : Screen(Component.literal("ManiacCore Hub")) {
     private var activeTab: String = "main"
 
-    override fun init() {
-        super.init()
-        // Инициализация элементов интерфейса
+    override fun renderBackground(guiGraphics: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
+        super.renderBackground(guiGraphics, mouseX, mouseY, partialTick)
+        guiGraphics.fill(10, 10, 120, this.height - 10, 0xAA101010.toInt())
     }
 
     override fun render(guiGraphics: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
-        super.renderBackground(guiGraphics, mouseX, mouseY, partialTick)
+        super.render(guiGraphics, mouseX, mouseY, partialTick)
 
-        // Отрисовка левой панели (в стиле HollowEngine)
-        guiGraphics.fill(10, 10, 120, this.height - 10, 0xAA101010.toInt())
         guiGraphics.drawString(this.font, "Maniac Hub", 20, 20, 0xFFFFFF, true)
 
-        // Отрисовка динамических вкладок из API
         val tabs = TabRegistry.getTabs()
         var yOffset = 50
         for ((id, tab) in tabs) {
@@ -62,13 +64,10 @@ class HubScreen : Screen(Component.literal("ManiacCore Hub")) {
             yOffset += 20
         }
 
-        // Рендер активной вкладки
         when (activeTab) {
             "customization" -> renderCustomizationTab(guiGraphics, mouseX, mouseY)
             else -> renderMainTab(guiGraphics)
         }
-
-        super.render(guiGraphics, mouseX, mouseY, partialTick)
     }
 
     private fun renderMainTab(guiGraphics: GuiGraphics) {
@@ -79,8 +78,7 @@ class HubScreen : Screen(Component.literal("ManiacCore Hub")) {
         guiGraphics.drawString(this.font, "Кастомизация & 3D Рендер", 140, 20, 0xFFFFFF, false)
     }
 
-    override fun mouseClicked(mouseX: Double, mouseY: Double, button: Int): Boolean {
-        // Базовая логика обработки кликов по меню
-        return super.mouseClicked(mouseX, mouseY, button)
+    override fun mouseClicked(event: MouseButtonEvent, doubleClick: Boolean): Boolean {
+        return super.mouseClicked(event, doubleClick)
     }
 }

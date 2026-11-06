@@ -44,9 +44,12 @@ data class AdminActionPayload(val targetPlayer: String, val actionType: String) 
     fun handle(context: IPayloadContext) {
         context.enqueueWork {
             val player = context.player()
-            if (player.hasPermissions(2)) { // Проверка OP прав (уровень 2+)
+            if (player.hasPermissions(2)) {
                 Maniaccore.LOGGER.info("Admin ${player.name.string} executed $actionType on target: $targetPlayer")
             }
-        }.handle({ _ -> }, { _ -> })
+        }.exceptionally { e ->
+            Maniaccore.LOGGER.error("Failed to handle packet admin_action", e)
+            null
+        }
     }
 }
