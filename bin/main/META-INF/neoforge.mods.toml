@@ -1,0 +1,23 @@
+modLoader="kotlinforforge"
+loaderVersion="[6,)"
+license='All Rights Reserved'
+
+[[mods]]
+modId="maniaccore"
+version="1.0.0"
+displayName="ManiacCore"
+credits="Thanks to thedarkcolour and all the contributors for making Kotlin for Forge"
+authors="OTERATAR"
+description=''''''
+[[dependencies.maniaccore]]
+modId="neoforge"
+type="required"
+versionRange="[21.10.20-beta,)"
+ordering="NONE"
+side="BOTH"
+[[dependencies.maniaccore]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.10]"
+ordering="NONE"
+side="BOTH"
