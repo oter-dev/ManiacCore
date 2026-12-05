@@ -1,12 +1,29 @@
 package dev.oter.maniaccore
 
-import dev.oter.maniaccore.client.ClientEvents
-import dev.oter.maniaccore.client.KeyInputHandler
-import dev.oter.maniaccore.network.NetworkHandler
+import dev.oter.maniaccore.api.ManiacApi
+import dev.oter.maniaccore.api.addon.AddonQueryService
+import dev.oter.maniaccore.api.addon.RuntimeSide
+import dev.oter.maniaccore.api.config.CoreConfigService
+import dev.oter.maniaccore.api.economy.EconomyService
+import dev.oter.maniaccore.api.event.CoreInitializedEvent
+import dev.oter.maniaccore.api.game.MinigameBridgeService
+import dev.oter.maniaccore.api.network.AddonNetworkBus
+import dev.oter.maniaccore.api.profile.ProfileService
+import dev.oter.maniaccore.core.addon.AddonManager
+import dev.oter.maniaccore.core.command.ManiacCommands
+import dev.oter.maniaccore.core.config.JsonCoreConfigService
+import dev.oter.maniaccore.core.economy.CoreEconomyService
+import dev.oter.maniaccore.core.game.CoreMinigameBridge
+import dev.oter.maniaccore.core.interact.CoreManualPickupHandler
+import dev.oter.maniaccore.core.profile.CoreProfileService
+import dev.oter.maniaccore.core.server.CoreServerEvents
+import dev.oter.maniaccore.core.storage.JsonProfileStorage
+import dev.oter.maniaccore.network.CoreNetworkHandler
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.fml.ModContainer
 import net.neoforged.fml.common.Mod
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent
+import net.neoforged.fml.loading.FMLEnvironment
 import net.neoforged.neoforge.common.NeoForge
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.Logger
@@ -16,23 +33,52 @@ class Maniaccore(val modEventBus: IEventBus, val modContainer: ModContainer) {
     companion object {
         const val MOD_ID = "maniaccore"
         val LOGGER: Logger = LogManager.getLogger(MOD_ID)
+        lateinit var addonManager: AddonManager
+            private set
     }
 
     init {
-        LOGGER.info("Initializing ManiacCore Core for Minecraft 1.21.x (Kotlin)")
+        LOGGER.info("Bootstrapping ManiacCore Engine (MC 1.21.10 / NeoForge)")
 
-        // Модовая шина (регистрация клавиш, пакетов и т.д.)
-        modEventBus.addListener(NetworkHandler::registerPayloads)
-        modEventBus.addListener(KeyInputHandler::registerKeys)
+        val storage = JsonProfileStorage()
+        val profileService = CoreProfileService(storage)
+        val economyService = CoreEconomyService(storage, profileService)
+        val minigameBridge = CoreMinigameBridge()
+        val configService = JsonCoreConfigService().apply { loadFromDisk() }
+        val serverEvents = CoreServerEvents(storage, minigameBridge)
+        val side = if (FMLEnvironment.getDist().isClient) RuntimeSide.CLIENT else RuntimeSide.SERVER
+        addonManager = AddonManager(side)
+
+        CoreNetworkHandler.profileStorage = storage
+        CoreNetworkHandler.profileService = profileService
+        CoreNetworkHandler.minigameBridge = minigameBridge
+
+        ManiacApi.services.register<ProfileService>(profileService)
+        ManiacApi.services.register<EconomyService>(economyService)
+        ManiacApi.services.register<MinigameBridgeService>(minigameBridge)
+        ManiacApi.services.register<AddonNetworkBus>(CoreNetworkHandler)
+        ManiacApi.services.register<AddonQueryService>(addonManager)
+        ManiacApi.services.register<CoreConfigService>(configService)
+
+        CoreManualPickupHandler.registerNetwork(configService)
+
+        modEventBus.addListener(CoreNetworkHandler::registerPayloads)
         modEventBus.addListener(::onCommonSetup)
 
-        // Игровая шина (регистрация тиков клиента и прочих игровых событий)
-        NeoForge.EVENT_BUS.addListener(ClientEvents::onClientTick)
+        NeoForge.EVENT_BUS.addListener(serverEvents::onServerStarting)
+        NeoForge.EVENT_BUS.addListener(serverEvents::onServerStopping)
+        NeoForge.EVENT_BUS.addListener(serverEvents::onPlayerLoggedIn)
+        NeoForge.EVENT_BUS.addListener(serverEvents::onPlayerLoggedOut)
+        NeoForge.EVENT_BUS.addListener(serverEvents::onServerTick)
+        NeoForge.EVENT_BUS.addListener(ManiacCommands::register)
     }
 
     private fun onCommonSetup(event: FMLCommonSetupEvent) {
         event.enqueueWork {
-            LOGGER.info("ManiacCore common setup routine completed successfully.")
+            ManiacApi.events.post(CoreInitializedEvent())
+            if (FMLEnvironment.getDist().isDedicatedServer) {
+                addonManager.loadAll()
+            }
         }
     }
 }

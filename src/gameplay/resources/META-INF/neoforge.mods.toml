@@ -1,0 +1,17 @@
+modLoader="kotlinforforge"
+loaderVersion="[6,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="maniacgameplay"
+version="1.0.0"
+displayName="ManiacGameplay"
+authors="OTERATAR"
+description='''Геймплей «Маньяк в общежитии»: вентиляция для маньяка, канистра и роли.'''
+
+[[dependencies.maniacgameplay]]
+modId="maniaccore"
+type="required"
+versionRange="[1.0.0,)"
+ordering="AFTER"
+side="BOTH"

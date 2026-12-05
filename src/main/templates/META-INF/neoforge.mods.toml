@@ -1,20 +1,22 @@
 modLoader="kotlinforforge"
 loaderVersion="${loader_version_range}"
-license='${mod_license}'
+license="${mod_license}"
 
 [[mods]]
 modId="${mod_id}"
 version="${mod_version}"
 displayName="${mod_name}"
-credits="Thanks to thedarkcolour and all the contributors for making Kotlin for Forge"
+credits="Thanks to thedarkcolour for KotlinForForge and BMProjects for HollowEngine architecture inspiration"
 authors="${mod_authors}"
 description='''${mod_description}'''
+
 [[dependencies.${mod_id}]]
 modId="neoforge"
 type="required"
 versionRange="[${neo_version},)"
 ordering="NONE"
 side="BOTH"
+
 [[dependencies.${mod_id}]]
 modId="minecraft"
 type="required"

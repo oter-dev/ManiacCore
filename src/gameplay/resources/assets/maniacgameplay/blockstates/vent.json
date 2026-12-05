@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "facing=north": { "model": "maniacgameplay:block/vent" },
+    "facing=east":  { "model": "maniacgameplay:block/vent", "y": 90 },
+    "facing=south": { "model": "maniacgameplay:block/vent", "y": 180 },
+    "facing=west":  { "model": "maniacgameplay:block/vent", "y": 270 }
+  }
+}

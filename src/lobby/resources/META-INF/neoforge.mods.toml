@@ -1,0 +1,17 @@
+modLoader="kotlinforforge"
+loaderVersion="[6,)"
+license="All Rights Reserved"
+
+[[mods]]
+modId="maniaclobby"
+version="1.0.0"
+displayName="ManiacLobby"
+authors="OTERATAR"
+description='''Лобби, настройки игры, призрачный наблюдатель и Компас умершего.'''
+
+[[dependencies.maniaclobby]]
+modId="maniaccore"
+type="required"
+versionRange="[1.0.0,)"
+ordering="AFTER"
+side="BOTH"

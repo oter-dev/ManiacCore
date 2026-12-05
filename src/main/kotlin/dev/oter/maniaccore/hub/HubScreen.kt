@@ -10,9 +10,9 @@ import net.minecraft.network.chat.Component
 class HubScreen : Screen(Component.literal("ManiacCore Hub")) {
     private var activeTabId: String = "main"
 
+    // Убираем вызов super.renderBackground, чтобы избежать ошибки "Can only blur once per frame"
     override fun renderBackground(guiGraphics: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
-        super.renderBackground(guiGraphics, mouseX, mouseY, partialTick)
-        // Строгий матовый фон окна в стилистике HollowEngine
+        // Строгий матовый фон окна в стилистике HollowEngine без системного размытия
         guiGraphics.fill(12, 12, this.width - 12, this.height - 12, 0xFF09090B.toInt())
         // Боковая панель навигации
         guiGraphics.fill(12, 12, 160, this.height - 12, 0xFF121216.toInt())
@@ -20,7 +20,9 @@ class HubScreen : Screen(Component.literal("ManiacCore Hub")) {
     }
 
     override fun render(guiGraphics: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
-        super.renderBackground(guiGraphics, mouseX, mouseY, partialTick)
+        // Вызываем отрисовку фона напрямую, минуя баг с повторным блюром в Screen
+        this.renderBackground(guiGraphics, mouseX, mouseY, partialTick)
+
         val font = Minecraft.getInstance().font
 
         // Шапка боковой панели

@@ -1,0 +1,7 @@
+{
+  "vent_enter": { "sounds": [ "maniacgameplay:vent_enter" ] },
+  "vent_crawl": { "sounds": [ "maniacgameplay:vent_crawl" ] },
+  "vent_exit": { "sounds": [ "maniacgameplay:vent_exit" ] },
+  "pickup_item": { "sounds": [ "maniacgameplay:pickup_item" ] },
+  "blix_absorb": { "sounds": [ "maniacgameplay:blix_absorb" ] }
+}
