@@ -102,9 +102,33 @@ dependencies {
     lobbyImplementation sourceSets.main.output
     gameplayImplementation sourceSets.main.output
 
-    maniacAddons(project(':addons:maniac-shop-addon')) {
-        transitive = false
+    // Автоматически добавляет в classpath ядра все аддоны из папки addons/
+    subprojects.findAll { it.path.startsWith(':addons:') }.each { addonProj ->
+        maniacAddons(addonProj) {
+            transitive = false
+        }
     }
+}
+
+// Автоматический поиск и сборка JAR для каждого найденного аддона
+var syncClientAddons = tasks.register('syncClientAddons', Sync) {
+    subprojects.findAll { it.path.startsWith(':addons:') }.each { addonProj ->
+        dependsOn("${addonProj.path}:jar")
+        from(addonProj.tasks.named('jar'))
+    }
+    into layout.projectDirectory.dir('run/maniaccore/addons')
+}
+
+var syncServerAddons = tasks.register('syncServerAddons', Sync) {
+    subprojects.findAll { it.path.startsWith(':addons:') }.each { addonProj ->
+        dependsOn("${addonProj.path}:jar")
+        from(addonProj.tasks.named('jar'))
+    }
+    into layout.projectDirectory.dir('run/server/maniaccore/addons')
+}
+
+var syncAddons = tasks.register('syncAddons') {
+    dependsOn syncClientAddons, syncServerAddons
 }
 
 var generateModMetadata = tasks.register('generateModMetadata', ProcessResources) {
@@ -211,20 +235,6 @@ var lobbyJar = tasks.register('lobbyJar', Jar) {
 var gameplayJar = tasks.register('gameplayJar', Jar) {
     archiveBaseName.set('maniacgameplay')
     from sourceSets.gameplay.output
-}
-
-var syncClientAddons = tasks.register('syncClientAddons', Sync) {
-    from configurations.maniacAddons
-    into layout.projectDirectory.dir('run/maniaccore/addons')
-}
-
-var syncServerAddons = tasks.register('syncServerAddons', Sync) {
-    from configurations.maniacAddons
-    into layout.projectDirectory.dir('run/server/maniaccore/addons')
-}
-
-var syncAddons = tasks.register('syncAddons') {
-    dependsOn syncClientAddons, syncServerAddons
 }
 
 tasks.named('build').configure {

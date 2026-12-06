@@ -11,4 +11,10 @@ plugins {
 }
 
 rootProject.name = 'ManiacCore'
-include ':addons:maniac-shop-addon'
+
+// Автоматически находит любые папки внутри addons/ и подключает их как подпроекты
+file('addons').eachDir { dir ->
+    if (new File(dir, 'build.gradle').exists()) {
+        include ":addons:${dir.name}"
+    }
+}

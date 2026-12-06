@@ -16,6 +16,7 @@ import net.minecraft.resources.ResourceLocation
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent
 import net.neoforged.neoforge.client.gui.VanillaGuiLayers
+import kotlin.math.abs
 import kotlin.math.sin
 
 object DormHudOverlay {
@@ -146,50 +147,96 @@ object DormHudOverlay {
                 if (match.totalSurvivors > 0) " • Выживших: ${match.survivorsAlive}/${match.totalSurvivors}" else ""
         guiGraphics.drawString(font, phaseLine, boxX, boxY + frameSize + 6, HollowTheme.TEXT_SECONDARY, true)
 
-        // 2. НОВЫЙ КАСТОМНЫЙ ХОТБАР (5 слотов в Выживании/Приключении, 9 слотов в Креативе, БЕЗ опыта!)
+        // 2. НОВЫЙ КАСТОМНЫЙ ХОТБАР
         if (myRole != DormRole.SPECTATOR) {
             renderCustomHotbar(guiGraphics, player, screenW, screenH)
         }
 
-        // 3. ПРОЕКЦИЯ 2-СТУПЕНЧАТЫХ ПЛАШЕК И ТОЧЕК НАД ОБЪЕКТАМИ
+        // 3. ПРОЕКЦИЯ 3D-ЭЛЕМЕНТОВ И GTA 6 КАРТОЧЕК В МИРЕ
         val prompt = CorePromptService.currentPrompt()
         val pwx = prompt?.worldX
         val pwy = prompt?.worldY
         val pwz = prompt?.worldZ
 
+        // Этап 1 (издалека): мягкая пульсирующая точка-ромбик
         for (dot in CorePromptService.nearbyDots()) {
             if (pwx != null && pwz != null &&
-                kotlin.math.abs(dot.worldX - pwx) < 0.3 &&
-                kotlin.math.abs(dot.worldZ - pwz) < 0.3
+                abs(dot.worldX - pwx) < 0.3 &&
+                abs(dot.worldZ - pwz) < 0.3
             ) continue
 
             HorrorFeedbackSystem.projectWorldPoint(dot.worldX, dot.worldY, dot.worldZ, screenW, screenH)?.let { (dx, dy, _) ->
                 if (dx in 12..(screenW - 12) && dy in 12..(screenH - 12)) {
-                    guiGraphics.fill(dx - 3, dy - 3, dx + 3, dy + 3, 0xBB0A0B10.toInt())
-                    guiGraphics.fill(dx - 2, dy - 2, dx + 2, dy + 2, 0xFFF4F4F5.toInt())
+                    val pulse = 0.7f + 0.3f * sin(System.currentTimeMillis() * 0.006).toFloat()
+                    val outerA = ((0x66 * pulse).toInt()).shl(24)
+                    guiGraphics.fill(dx - 5, dy - 5, dx + 5, dy + 5, outerA or 0xFFFFFF)
+                    guiGraphics.fill(dx - 3, dy - 3, dx + 3, dy + 3, 0xEE0A0B10.toInt())
+                    guiGraphics.fill(dx - 2, dy - 2, dx + 2, dy + 2, 0xFFFAFAFA.toInt())
                 }
             }
         }
 
+        // Этап 2 (вблизи при наведении): раскрытая GTA 6 карточка прямо у объекта в мире, либо компактно по центру внизу если нет worldX
         if (prompt != null) {
-            val label = "[${prompt.keyLabel}] ${prompt.subject}: ${prompt.action}"
-            val pw = (font.width(label) + 30).coerceIn(170, 290)
-            val ph = 28
-
-            var px = 12
-            var py = screenH - 64
             if (pwx != null && pwy != null && pwz != null) {
-                val projected = HorrorFeedbackSystem.projectWorldPoint(pwx, pwy, pwz, screenW, screenH)
-                if (projected != null) {
-                    px = (projected.first - pw / 2).coerceIn(12, screenW - pw - 12)
-                    py = (projected.second - ph - 8).coerceIn(12, screenH - ph - 40)
-                }
-            }
+                HorrorFeedbackSystem.projectWorldPoint(pwx, pwy, pwz, screenW, screenH)?.let { (sx, sy, _) ->
+                    val title = prompt.action.uppercase()
+                    val sub = prompt.subject
+                    val textW = maxOf(font.width(title), font.width(sub))
+                    val cardW = (textW + 44).coerceIn(130, 250)
+                    val cardH = 32
+                    val px = (sx - cardW / 2).coerceIn(12, screenW - cardW - 12)
+                    val py = (sy - cardH - 10).coerceIn(12, screenH - cardH - 42)
 
-            guiGraphics.fill(px, py, px + pw, py + ph, 0xD80A0D10.toInt())
-            guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.PROMPT_BG, px, py, 0f, 0f, pw, ph, pw, ph)
-            guiGraphics.fill(px, py, px + 3, py + ph, prompt.accentColor)
-            guiGraphics.drawString(font, label, px + 12, py + 10, HollowTheme.TEXT_PRIMARY, true)
+                    // Полуматовая стеклянная подложка GTA 6
+                    guiGraphics.fill(px, py, px + cardW, py + cardH, 0xDC0B0D14.toInt())
+                    guiGraphics.fill(px, py + cardH - 2, px + cardW, py + cardH, prompt.accentColor)
+                    guiGraphics.fill(px, py, px + cardW, py + 1, 0x55FFFFFF)
+                    guiGraphics.fill(px, py, px + 1, py + cardH, 0x33FFFFFF)
+                    guiGraphics.fill(px + cardW - 1, py, px + cardW, py + cardH, 0x33FFFFFF)
+
+                    // Неоновый бейдж клавиши [F] слева
+                    val kx = px + 6
+                    val ky = py + 6
+                    guiGraphics.fill(kx, ky, kx + 20, ky + 20, 0xFF161925.toInt())
+                    guiGraphics.fill(kx, ky, kx + 20, ky + 1, prompt.accentColor)
+                    guiGraphics.fill(kx, ky + 19, kx + 20, ky + 20, prompt.accentColor)
+                    guiGraphics.fill(kx, ky, kx + 1, ky + 20, prompt.accentColor)
+                    guiGraphics.fill(kx + 19, ky, kx + 20, ky + 20, prompt.accentColor)
+                    guiGraphics.drawCenteredString(font, prompt.keyLabel, kx + 10, ky + 6, 0xFFFFFFFF.toInt())
+
+                    // Действие + Название предмета
+                    guiGraphics.drawString(font, title, px + 32, py + 6, prompt.accentColor, true)
+                    guiGraphics.drawString(font, sub, px + 32, py + 17, HollowTheme.TEXT_SECONDARY, false)
+                }
+            } else {
+                // Компактно по центру внизу если нет мировых координат
+                val title = prompt.action.uppercase()
+                val sub = prompt.subject
+                val textW = maxOf(font.width(title), font.width(sub))
+                val cardW = (textW + 44).coerceIn(160, 280)
+                val cardH = 32
+                val px = (screenW - cardW) / 2
+                val py = screenH - cardH - 42
+
+                guiGraphics.fill(px, py, px + cardW, py + cardH, 0xDC0B0D14.toInt())
+                guiGraphics.fill(px, py + cardH - 2, px + cardW, py + cardH, prompt.accentColor)
+                guiGraphics.fill(px, py, px + cardW, py + 1, 0x55FFFFFF)
+                guiGraphics.fill(px, py, px + 1, py + cardH, 0x33FFFFFF)
+                guiGraphics.fill(px + cardW - 1, py, px + cardW, py + cardH, 0x33FFFFFF)
+
+                val kx = px + 6
+                val ky = py + 6
+                guiGraphics.fill(kx, ky, kx + 20, ky + 20, 0xFF161925.toInt())
+                guiGraphics.fill(kx, ky, kx + 20, ky + 1, prompt.accentColor)
+                guiGraphics.fill(kx, ky + 19, kx + 20, ky + 20, prompt.accentColor)
+                guiGraphics.fill(kx, ky, kx + 1, ky + 20, prompt.accentColor)
+                guiGraphics.fill(kx + 19, ky, kx + 20, ky + 20, prompt.accentColor)
+                guiGraphics.drawCenteredString(font, prompt.keyLabel, kx + 10, ky + 6, 0xFFFFFFFF.toInt())
+
+                guiGraphics.drawString(font, title, px + 32, py + 6, prompt.accentColor, true)
+                guiGraphics.drawString(font, sub, px + 32, py + 17, HollowTheme.TEXT_SECONDARY, false)
+            }
         }
 
         // 4. НИЗ-ПРАВО: Всплывающий счётчик Бликсов
@@ -236,7 +283,6 @@ object DormHudOverlay {
         val crossColor = prompt?.accentColor ?: 0xCCFAFAFA.toInt()
         guiGraphics.fill(cx - 1, cy - 1, cx + 1, cy + 1, crossColor)
         if (prompt != null) {
-            // Активные угловые засечки при наведении на интерактивный объект
             guiGraphics.fill(cx - 5, cy - 1, cx - 3, cy + 1, crossColor)
             guiGraphics.fill(cx + 3, cy - 1, cx + 5, cy + 1, crossColor)
         }
@@ -282,7 +328,7 @@ object DormHudOverlay {
         val isCreative = player.isCreative
         val slotCount = if (isCreative) 9 else 5
         val slotStep = 20
-        val barW = slotCount * slotStep + 12 // 112px для 5 слотов, 192px для 9 слотов — точно 1-в-1!
+        val barW = slotCount * slotStep + 12
         val barH = 26
         val barX = (screenW - barW) / 2
         val barY = screenH - barH - 6

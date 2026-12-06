@@ -19,6 +19,7 @@ import net.minecraft.sounds.SoundSource
 import net.minecraft.world.effect.MobEffectInstance
 import net.minecraft.world.effect.MobEffects
 import net.minecraft.world.entity.Pose
+import net.minecraft.world.level.block.Blocks
 import net.neoforged.neoforge.event.entity.living.LivingDeathEvent
 import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent
 import java.util.UUID
@@ -58,7 +59,7 @@ object SurvivalMechanicsManager {
         }
 
         // Когда скилл-чек поднятия успешен -> поднимаем союзника!
-        net.onServer(Maniaccore.MOD_ID, "skillcheck_result") { ctx, payload ->
+        net.onServer(ManiacGameplay.MOD_ID, "skillcheck_result") { ctx, payload ->
             val spId = ctx.senderUuid ?: return@onServer
             val targetId = revivingTarget.remove(spId) ?: return@onServer
             if (payload.get("success")?.asBoolean == true) {
@@ -148,6 +149,44 @@ object SurvivalMechanicsManager {
         for (p in server.playerList.players) {
             val info = match.players[p.uuid] ?: continue
             if (info.role != DormRole.SURVIVOR) continue
+
+            // 1. Растяжка (Blocks.TRIPWIRE)
+            val blockPos = p.blockPosition()
+            if (p.level().getBlockState(blockPos).`is`(Blocks.TRIPWIRE) && !p.isCrouching) {
+                p.level().removeBlock(blockPos, false)
+                val back = p.lookAngle.multiply(-0.35, 0.0, -0.35)
+                p.setDeltaMovement(back.x, 0.12, back.z)
+                p.addEffect(MobEffectInstance(MobEffects.SLOWNESS, 32, 2, false, false))
+                p.addEffect(MobEffectInstance(MobEffects.GLOWING, 80, 0, false, false))
+                p.level().playSound(null, blockPos, SoundEvents.TRIPWIRE_CLICK_ON, SoundSource.BLOCKS, 1.0f, 0.7f)
+                p.level().playSound(null, p.x, p.y, p.z, ManiacGameplay.SOUND_STUMBLE.get(), SoundSource.PLAYERS, 0.9f, 1.0f)
+                emitNoise(p.level(), p, p.x, p.y, p.z, 30.0, "РАСТЯЖКА!")
+                ManiacApi.network().sendToPlayer(p.uuid, Maniaccore.MOD_ID, "stumble", JsonObject().apply {
+                    addProperty("reason", "Вы задели растяжку!")
+                })
+            }
+
+            // 2. Разрядка и жужжание фонарика
+            if (tickCount % 20L == 0L) {
+                val main = p.mainHandItem
+                val off = p.offhandItem
+                val activeFlash = when {
+                    main.`is`(ManiacGameplay.FLASHLIGHT.get()) && dev.oter.maniacgameplay.item.FlashlightItem.isOn(main) -> main
+                    off.`is`(ManiacGameplay.FLASHLIGHT.get()) && dev.oter.maniacgameplay.item.FlashlightItem.isOn(off) -> off
+                    else -> null
+                }
+                if (activeFlash != null) {
+                    val nextBat = dev.oter.maniacgameplay.item.FlashlightItem.getBattery(activeFlash) - 1
+                    dev.oter.maniacgameplay.item.FlashlightItem.setBattery(activeFlash, nextBat)
+                    if (nextBat <= 0) {
+                        dev.oter.maniacgameplay.item.FlashlightItem.setOn(activeFlash, false)
+                        p.displayClientMessage(Component.literal("§cФонарик разрядился!"), true)
+                    } else if (tickCount % 60L == 0L) {
+                        p.level().playSound(null, p.x, p.y, p.z, ManiacGameplay.SOUND_FLASHLIGHT_HUM.get(), SoundSource.PLAYERS, 0.35f, 1.0f)
+                        emitNoise(p.level(), p, p.x, p.y, p.z, 8.0, "ЖУЖЖАНИЕ ФОНАРИКА")
+                    }
+                }
+            }
 
             when (info.injury) {
                 InjuryState.INJURED -> {

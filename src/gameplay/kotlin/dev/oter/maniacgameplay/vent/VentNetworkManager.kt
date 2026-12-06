@@ -150,11 +150,11 @@ object VentNetworkManager {
         val ventId = activeSessions[player.uuid]
         val node = ventId?.let { vents[it] }
 
-        pendingExits[player.uuid] = System.currentTimeMillis() + 2000L
+        pendingExits[player.uuid] = System.currentTimeMillis() + 3000L
         if (node != null) {
             player.level().playSound(null, node.blockPos(), ManiacGameplay.SOUND_VENT_EXIT.get(), SoundSource.BLOCKS, 1.0f, 1.0f)
         }
-        sendVentStateToPlayer(player, inVent = true, current = node, openMenu = false, transition = "EXIT", transitionMs = 2000)
+        sendVentStateToPlayer(player, inVent = true, current = node, openMenu = false, transition = "EXIT", transitionMs = 3000)
     }
 
     fun exitVent(player: ServerPlayer) {

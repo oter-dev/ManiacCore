@@ -2,5 +2,7 @@
   "block.maniacgameplay.vent": "Dormitory Vent",
   "item.maniacgameplay.vent": "Dormitory Vent",
   "item.maniacgameplay.canister": "Fuel Canister",
-  "item.maniacgameplay.student_id": "Student ID Card"
+  "item.maniacgameplay.student_id": "Student ID Card",
+  "item.maniacgameplay.flashlight": "Flashlight",
+  "item.maniacgameplay.battery": "Battery"
 }

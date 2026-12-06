@@ -45,11 +45,35 @@ object KeyInputHandler {
         CATEGORY
     )
 
+    val CRAWL_KEY = KeyMapping(
+        "key.maniaccore.crawl",
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_Z,
+        CATEGORY
+    )
+
+    val LEAN_LEFT_KEY = KeyMapping(
+        "key.maniaccore.lean_left",
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_V,
+        CATEGORY
+    )
+
+    val LEAN_RIGHT_KEY = KeyMapping(
+        "key.maniaccore.lean_right",
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_B,
+        CATEGORY
+    )
+
     fun registerKeys(event: RegisterKeyMappingsEvent) {
         event.register(MENU_KEY)
         event.register(INTERACT_KEY)
         event.register(ZOOM_KEY)
         event.register(RADIAL_KEY)
         event.register(LOOK_BACK_KEY)
+        event.register(CRAWL_KEY)
+        event.register(LEAN_LEFT_KEY)
+        event.register(LEAN_RIGHT_KEY)
     }
 }

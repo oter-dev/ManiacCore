@@ -16,7 +16,6 @@ import net.minecraft.client.gui.components.PlayerFaceRenderer
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.network.chat.Component
 import net.minecraft.sounds.SoundEvents
-import net.minecraft.world.phys.Vec3
 import net.neoforged.neoforge.client.event.ClientTickEvent
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent
 import net.neoforged.neoforge.client.event.ViewportEvent
@@ -26,7 +25,6 @@ import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.sin
-import kotlin.math.sqrt
 import kotlin.math.tan
 import kotlin.random.Random
 
@@ -78,6 +76,17 @@ object HorrorFeedbackSystem {
     private var phantomY = 0.0
     private var phantomZ = 0.0
 
+    // --- Спотыкание, Наклон камеры (V/B) и Темнота ---
+    private var stumblePitchOffset = 0f
+    private var leanAngle = 0f
+    private var leanPitchWasNoise = false
+
+    @Volatile
+    var worldPowerOn: Boolean = true
+
+    @Volatile
+    var holdingLitFlashlight: Boolean = false
+
     data class ThreatArc(val worldX: Double, val worldZ: Double, val color: Int, val expiresAtMs: Long)
     private val threatArcs = mutableListOf<ThreatArc>()
 
@@ -117,6 +126,14 @@ object HorrorFeedbackSystem {
             worldPings += WorldPing(x, y + 1.2, z, label, HollowTheme.ACCENT_CRIMSON, now + 2200L)
             threatArcs += ThreatArc(x, z, HollowTheme.ACCENT_CRIMSON, now + 2000L)
         }
+
+        net.onClient(Maniaccore.MOD_ID, "stumble") { _, payload ->
+            triggerStumble(payload.get("reason")?.asString ?: "Вы споткнулись!")
+        }
+
+        net.onClient(Maniaccore.MOD_ID, "power_state") { _, payload ->
+            worldPowerOn = payload.get("powerOn")?.asBoolean ?: true
+        }
     }
 
     fun startSkillCheck(title: String = "ПРОВЕРКА РЕАКЦИИ", onResult: (Boolean) -> Unit) {
@@ -135,6 +152,12 @@ object HorrorFeedbackSystem {
         glitchUntilMs = maxOf(glitchUntilMs, now + durationMs)
         shakeUntilMs = maxOf(shakeUntilMs, now + durationMs)
         shakeIntensity = maxOf(shakeIntensity, shake)
+    }
+
+    fun triggerStumble(reason: String) {
+        stumblePitchOffset = 28f
+        triggerGlitch(380L, 2.8f)
+        ManiacApi.hubOrNull()?.showToast(reason, ToastKind.WARNING)
     }
 
     fun onRenderGuiLayerPre(event: RenderGuiLayerEvent.Pre) {
@@ -200,7 +223,7 @@ object HorrorFeedbackSystem {
             nextHallucinationMs = now + Random.nextLong(7000L, 14000L)
             when (Random.nextInt(3)) {
                 0 -> {
-                    // Фантомный силуэт маньяка вдали на 1.3 сек!
+                    // Фантомный силуэт маньяка вдали на 1.3 сек
                     val angle = Math.toRadians(player.yRot.toDouble() + Random.nextDouble(-35.0, 35.0))
                     phantomX = player.x - sin(angle) * 11.0
                     phantomY = player.y
@@ -345,8 +368,34 @@ object HorrorFeedbackSystem {
             event.roll += (sin(t * 3.1) * shake * 0.4).toFloat()
         }
 
+        // Плавный возврат камеры после спотыкания
+        if (stumblePitchOffset > 0.1f) {
+            event.pitch = (event.pitch + stumblePitchOffset).coerceIn(-90f, 90f)
+            stumblePitchOffset *= 0.84f
+        }
+
+        // Выглядывание / наклон за угол (V / B)
+        val inVent = ManiacApi.ventsOrNull()?.isLocalPlayerInVent() == true
+        val leanTarget = when {
+            inVent || mc.screen != null -> 0f
+            KeyInputHandler.LEAN_LEFT_KEY.isDown -> -15f
+            KeyInputHandler.LEAN_RIGHT_KEY.isDown -> 15f
+            else -> 0f
+        }
+        leanAngle += (leanTarget - leanAngle) * 0.25f
+        event.roll += leanAngle
+        if (kotlin.math.abs(leanAngle) > 1.0f) {
+            event.yaw += leanAngle * 0.55f
+            if (!leanPitchWasNoise && mc.player?.isSprinting == true) {
+                leanPitchWasNoise = true
+                ManiacApi.network().sendToServer(Maniaccore.MOD_ID, "lean_noise", JsonObject())
+            }
+        } else {
+            leanPitchWasNoise = false
+        }
+
         // Плавный Shoulder-Cam взгляд назад по Alt
-        val lookingBack = KeyInputHandler.LOOK_BACK_KEY.isDown && mc.screen == null && ManiacApi.ventsOrNull()?.isLocalPlayerInVent() != true
+        val lookingBack = KeyInputHandler.LOOK_BACK_KEY.isDown && mc.screen == null && !inVent
         val targetLookBack = if (lookingBack) 180f else 0f
         lookBackAngle += (targetLookBack - lookBackAngle) * 0.25f
         event.yaw += lookBackAngle
@@ -378,11 +427,21 @@ object HorrorFeedbackSystem {
             drawScreenVignette(g, sw, sh, (alpha * 255).toInt().shl(24) or 0xB00B22)
         }
         if (myRole == DormRole.SPECTATOR) {
-            // Фильтр камеры слежения для наблюдателя
             drawScreenVignette(g, sw, sh, 0x33102030)
             for (sy in 0 until sh step 4) {
                 g.fill(0, sy, sw, sy + 1, 0x16000000)
             }
+        }
+
+        // Динамическая слепота в темноте (если выключен рубильник и нет фонарика)
+        if (!worldPowerOn && !holdingLitFlashlight && myRole == DormRole.SURVIVOR) {
+            val cx = sw / 2
+            val cy = sh / 2
+            val hole = 56
+            g.fill(0, 0, sw, (cy - hole).coerceAtLeast(0), 0xF0020204.toInt())
+            g.fill(0, (cy + hole).coerceAtMost(sh), sw, sh, 0xF0020204.toInt())
+            g.fill(0, (cy - hole).coerceAtLeast(0), (cx - hole).coerceAtLeast(0), (cy + hole).coerceAtMost(sh), 0xF0020204.toInt())
+            g.fill((cx + hole).coerceAtMost(sw), (cy - hole).coerceAtLeast(0), sw, (cy + hole).coerceAtMost(sh), 0xF0020204.toInt())
         }
 
         // 2. Глитч-помехи (при уроне или входе в вентиляцию)

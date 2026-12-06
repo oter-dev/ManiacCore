@@ -4,5 +4,8 @@
   "key.maniaccore.interact": "Взаимодействие / Подобрать",
   "key.maniaccore.zoom": "Приблизить камеру",
   "key.maniaccore.radial": "Колесо быстрых команд",
-  "key.maniaccore.look_back": "Взгляд назад (через плечо)"
+  "key.maniaccore.look_back": "Взгляд назад (через плечо)",
+  "key.maniaccore.crawl": "Ползти (пролезание в 1 блок)",
+  "key.maniaccore.lean_left": "Выглянуть за угол (влево)",
+  "key.maniaccore.lean_right": "Выглянуть за угол (вправо)"
 }

@@ -10,6 +10,7 @@ import dev.oter.maniaccore.api.ui.ButtonVariant
 import dev.oter.maniaccore.api.ui.HollowTheme
 import dev.oter.maniaccore.client.KeyInputHandler
 import dev.oter.maniaccore.client.ui.CanvasUiRenderer
+import dev.oter.maniaccore.client.ui.HorrorFeedbackSystem
 import dev.oter.maniacgameplay.ManiacGameplay
 import dev.oter.maniacgameplay.vent.VentNetworkManager
 import dev.oter.maniacgameplay.vent.VentNode
@@ -141,6 +142,15 @@ object VentClientSystem : VentStateService {
     private fun onClientTick(event: ClientTickEvent.Post) {
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
+
+        // Проверка фонарика в руках для динамической темноты
+        val main = player.mainHandItem
+        val off = player.offhandItem
+        HorrorFeedbackSystem.holdingLitFlashlight = when {
+            main.`is`(ManiacGameplay.FLASHLIGHT.get()) && dev.oter.maniacgameplay.item.FlashlightItem.isOn(main) -> true
+            off.`is`(ManiacGameplay.FLASHLIGHT.get()) && dev.oter.maniacgameplay.item.FlashlightItem.isOn(off) -> true
+            else -> false
+        }
 
         if (transitionMode != "NONE") {
             val now = System.currentTimeMillis()

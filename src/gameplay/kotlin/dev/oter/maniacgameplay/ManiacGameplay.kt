@@ -2,14 +2,18 @@ package dev.oter.maniacgameplay
 
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.serialization.Codec
+import dev.oter.maniaccore.Maniaccore
 import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.game.DormRole
 import dev.oter.maniaccore.core.interact.CoreManualPickupHandler
 import dev.oter.maniacgameplay.client.VentClientSystem
+import dev.oter.maniacgameplay.door.DoorLockManager
 import dev.oter.maniacgameplay.item.CanisterItem
+import dev.oter.maniacgameplay.item.FlashlightItem
 import dev.oter.maniacgameplay.item.StudentIdItem
 import dev.oter.maniacgameplay.vent.VentBlock
 import dev.oter.maniacgameplay.vent.VentNetworkManager
+import dev.oter.maniaccore.client.ui.HorrorFeedbackSystem
 import net.minecraft.commands.Commands
 import net.minecraft.core.component.DataComponentType
 import net.minecraft.core.registries.Registries
@@ -18,6 +22,7 @@ import net.minecraft.network.codec.ByteBufCodecs
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundEvent
+import net.minecraft.sounds.SoundSource
 import net.minecraft.world.item.BlockItem
 import net.minecraft.world.item.Item
 import net.minecraft.world.level.block.SoundType
@@ -69,6 +74,18 @@ class ManiacGameplay(modEventBus: IEventBus) {
             Item.Properties().stacksTo(1)
         )
 
+        val FLASHLIGHT: DeferredItem<FlashlightItem> = ITEMS.registerItem(
+            "flashlight",
+            ::FlashlightItem,
+            Item.Properties().stacksTo(1)
+        )
+
+        val BATTERY: DeferredItem<Item> = ITEMS.registerItem(
+            "battery",
+            { p -> Item(p) },
+            Item.Properties().stacksTo(16)
+        )
+
         val CANISTER_FLUID: DeferredHolder<DataComponentType<*>, DataComponentType<Int>> =
             DATA_COMPONENTS.registerComponentType("canister_fluid") { builder ->
                 builder.persistent(Codec.INT).networkSynchronized(ByteBufCodecs.VAR_INT)
@@ -79,11 +96,32 @@ class ManiacGameplay(modEventBus: IEventBus) {
                 builder.persistent(Codec.STRING).networkSynchronized(ByteBufCodecs.STRING_UTF8)
             }
 
+        val FLASHLIGHT_BATTERY: DeferredHolder<DataComponentType<*>, DataComponentType<Int>> =
+            DATA_COMPONENTS.registerComponentType("flashlight_battery") { builder ->
+                builder.persistent(Codec.INT).networkSynchronized(ByteBufCodecs.VAR_INT)
+            }
+
+        val FLASHLIGHT_ON: DeferredHolder<DataComponentType<*>, DataComponentType<Boolean>> =
+            DATA_COMPONENTS.registerComponentType("flashlight_on") { builder ->
+                builder.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL)
+            }
+
         val SOUND_VENT_ENTER: DeferredHolder<SoundEvent, SoundEvent> = registerSound("vent_enter")
         val SOUND_VENT_CRAWL: DeferredHolder<SoundEvent, SoundEvent> = registerSound("vent_crawl")
         val SOUND_VENT_EXIT: DeferredHolder<SoundEvent, SoundEvent> = registerSound("vent_exit")
         val SOUND_PICKUP_ITEM: DeferredHolder<SoundEvent, SoundEvent> = registerSound("pickup_item")
         val SOUND_BLIX_ABSORB: DeferredHolder<SoundEvent, SoundEvent> = registerSound("blix_absorb")
+
+        val SOUND_DOOR_LOCK: DeferredHolder<SoundEvent, SoundEvent> = registerSound("door_lock")
+        val SOUND_DOOR_UNLOCK: DeferredHolder<SoundEvent, SoundEvent> = registerSound("door_unlock")
+        val SOUND_DOOR_RATTLE: DeferredHolder<SoundEvent, SoundEvent> = registerSound("door_rattle")
+        val SOUND_DOOR_BASH: DeferredHolder<SoundEvent, SoundEvent> = registerSound("door_bash")
+        val SOUND_LOCKPICK_FAIL: DeferredHolder<SoundEvent, SoundEvent> = registerSound("lockpick_fail")
+        val SOUND_FLASHLIGHT_CLICK: DeferredHolder<SoundEvent, SoundEvent> = registerSound("flashlight_click")
+        val SOUND_FLASHLIGHT_HUM: DeferredHolder<SoundEvent, SoundEvent> = registerSound("flashlight_hum")
+        val SOUND_POWER_OFF: DeferredHolder<SoundEvent, SoundEvent> = registerSound("power_off")
+        val SOUND_STUMBLE: DeferredHolder<SoundEvent, SoundEvent> = registerSound("stumble")
+        val SOUND_LEAN_RUSTLE: DeferredHolder<SoundEvent, SoundEvent> = registerSound("lean_rustle")
 
         private fun registerSound(name: String): DeferredHolder<SoundEvent, SoundEvent> =
             SOUNDS.register(name) { -> SoundEvent.createVariableRangeEvent(ResourceLocation.fromNamespaceAndPath(MOD_ID, name)) }
@@ -96,6 +134,7 @@ class ManiacGameplay(modEventBus: IEventBus) {
         SOUNDS.register(modEventBus)
 
         VentNetworkManager.initNetwork()
+        DoorLockManager.initNetwork()
 
         NeoForge.EVENT_BUS.addListener(::onServerStarting)
         NeoForge.EVENT_BUS.addListener(::onServerTick)
@@ -103,9 +142,11 @@ class ManiacGameplay(modEventBus: IEventBus) {
         NeoForge.EVENT_BUS.addListener(::onPlayerDeath)
         NeoForge.EVENT_BUS.addListener(::onTooltip)
         NeoForge.EVENT_BUS.addListener(::onRegisterCommands)
+        NeoForge.EVENT_BUS.addListener(DoorLockManager::onBlockRightClickServer)
 
         if (FMLEnvironment.getDist().isClient) {
             VentClientSystem.init(modEventBus)
+            DoorLockManager.initClient()
         }
     }
 
@@ -154,12 +195,45 @@ class ManiacGameplay(modEventBus: IEventBus) {
             val data = StudentIdItem.readData(stack)
             event.toolTip.add(Component.literal("§7Владелец: §f${data.nickname} §8(${data.ticketNumber})"))
             event.toolTip.add(Component.literal("§eПКМ §7— осмотреть студенческий билет"))
+        } else if (stack.`is`(FLASHLIGHT.get())) {
+            val bat = FlashlightItem.getBattery(stack)
+            val isOn = FlashlightItem.isOn(stack)
+            event.toolTip.add(Component.literal("§7Заряд батареи: §e$bat%"))
+            event.toolTip.add(Component.literal(if (isOn) "§aСостояние: Включен" else "§cСостояние: Выключен"))
         }
     }
 
     private fun onRegisterCommands(event: RegisterCommandsEvent) {
         event.dispatcher.register(
             Commands.literal("maniac")
+                .then(
+                    Commands.literal("power")
+                        .requires { it.hasPermission(2) }
+                        .then(
+                            Commands.argument("state", StringArgumentType.word())
+                                .executes { ctx ->
+                                    val stateArg = StringArgumentType.getString(ctx, "state").lowercase()
+                                    val powerOn = stateArg == "on"
+
+                                    val server = ctx.source.server
+                                    for (player in server.playerList.players) {
+                                        HorrorFeedbackSystem.worldPowerOn = powerOn
+                                        ManiacApi.network().sendToPlayer(player.uuid, Maniaccore.MOD_ID, "power_state", com.google.gson.JsonObject().apply {
+                                            addProperty("powerOn", powerOn)
+                                        })
+                                        if (!powerOn) {
+                                            player.level().playSound(
+                                                null, player.x, player.y, player.z,
+                                                SOUND_POWER_OFF.get(), SoundSource.PLAYERS, 1.0f, 1.0f
+                                            )
+                                        }
+                                    }
+
+                                    ctx.source.sendSuccess({ Component.literal(if (powerOn) "§aЭлектричество в общежитии включено!" else "§cЭлектричество во всём общежитии вырублено!") }, true)
+                                    1
+                                }
+                        )
+                )
                 .then(
                     Commands.literal("test")
                         .requires { it.hasPermission(2) }

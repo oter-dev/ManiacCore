@@ -1,5 +1,6 @@
 package dev.oter.maniaccore.client
 
+import dev.oter.maniaccore.Maniaccore
 import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.event.ClientVisualTickEvent
 import dev.oter.maniaccore.api.game.DormRole
@@ -17,6 +18,11 @@ object ClientEvents {
     private var wasJumpDown = false
     private var lastStaminaSpendMs = 0L
     private var lastPickupClickMs = 0L
+
+    private var lastStumbleMs = 0L
+    private var wasCrawlPressed = false
+    var isCrawling = false
+        private set
 
     @Volatile
     var isExhausted: Boolean = false
@@ -90,11 +96,29 @@ object ClientEvents {
             }
         }
 
+        // Ползание на Z (пролезание в щели 1 блок!)
+        val crawlDown = KeyInputHandler.CRAWL_KEY.isDown
+        if (crawlDown && !wasCrawlPressed && mc.screen == null && ManiacApi.ventsOrNull()?.isLocalPlayerInVent() != true) {
+            isCrawling = !isCrawling
+            ManiacApi.network().sendToServer(Maniaccore.MOD_ID, "toggle_crawl", com.google.gson.JsonObject().apply {
+                addProperty("crawling", isCrawling)
+            })
+        }
+        wasCrawlPressed = crawlDown
+
         val role = ManiacApi.game().matchState.value.players[player.uuid]?.role ?: DormRole.LOBBY
         val maxStam = cfg.maxStamina.coerceAtLeast(10f)
+
+        // Влияние ранения на максимальную стамину (-30%)
+        val injury = ManiacApi.game().matchState.value.players[player.uuid]?.injury
+        val effectiveMaxStam = if (injury == dev.oter.maniaccore.api.game.InjuryState.INJURED) maxStam * 0.7f else maxStam
+        if (BlixHudAnimator.currentStamina > effectiveMaxStam) {
+            BlixHudAnimator.currentStamina = effectiveMaxStam
+        }
+
         if (role == DormRole.SPECTATOR || player.isCreative) {
-            BlixHudAnimator.currentStamina = maxStam
-            displayTrailStamina = maxStam
+            BlixHudAnimator.currentStamina = effectiveMaxStam
+            displayTrailStamina = effectiveMaxStam
             isExhausted = false
         } else {
             val dt = 0.05f
@@ -119,10 +143,19 @@ object ClientEvents {
                         isMoving -> cfg.staminaRegenWalkPerSec
                         else -> cfg.staminaRegenIdlePerSec
                     }
-                    BlixHudAnimator.currentStamina = (BlixHudAnimator.currentStamina + regenRate * dt).coerceAtMost(maxStam)
-                    if (isExhausted && BlixHudAnimator.currentStamina >= maxStam * (cfg.staminaExhaustedThreshold / 100f)) {
+                    BlixHudAnimator.currentStamina = (BlixHudAnimator.currentStamina + regenRate * dt).coerceAtMost(effectiveMaxStam)
+                    if (isExhausted && BlixHudAnimator.currentStamina >= effectiveMaxStam * (cfg.staminaExhaustedThreshold / 100f)) {
                         isExhausted = false
                     }
+                }
+            }
+
+            // Спотыкание при истощении, если игрок продолжает жать Спринт
+            if (isExhausted && mc.options.keySprint.isDown && player.onGround() && now - lastStumbleMs > 2800L) {
+                if (kotlin.random.Random.nextFloat() < 0.08f) {
+                    lastStumbleMs = now
+                    HorrorFeedbackSystem.triggerStumble("Вы споткнулись от усталости!")
+                    ManiacApi.network().sendToServer(Maniaccore.MOD_ID, "client_stumble", com.google.gson.JsonObject())
                 }
             }
 

@@ -1,5 +1,6 @@
 package dev.oter.maniaccore.core.interact
 
+import com.google.gson.JsonObject
 import dev.oter.maniaccore.Maniaccore
 import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.event.PlayerJoinedServerEvent
@@ -14,8 +15,11 @@ import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundEvents
 import net.minecraft.sounds.SoundSource
+import net.minecraft.world.effect.MobEffectInstance
+import net.minecraft.world.effect.MobEffects
 import net.minecraft.world.entity.Display
 import net.minecraft.world.entity.EntityType
+import net.minecraft.world.entity.Pose
 import net.minecraft.world.item.ItemStack
 import kotlin.random.Random
 
@@ -28,7 +32,6 @@ object CoreManualPickupHandler {
         return spawnManualStack(player.level(), player.x, player.y, player.z, stack)
     }
 
-    // Спавнит любой ItemStack плашмя на полу без вращения (используется и при выпадении Студенческого билета!)
     fun spawnManualStack(level: ServerLevel, x: Double, y: Double, z: Double, rawStack: ItemStack): Boolean {
         if (rawStack.isEmpty) return false
         val stack = rawStack.copy().apply {
@@ -41,7 +44,7 @@ object CoreManualPickupHandler {
         display.getSlot(0)?.set(stack)
         level.addFreshEntity(display)
 
-        // Укладываем предмет плашмя на пол (поворот по X на 90 градусов)
+        // Поворот по X на 90 градусов (лежит плашмя на полу)
         val server = level.server
         val cmd = "data merge entity ${display.stringUUID} {transformation:{left_rotation:[0.7071068f,0f,0f,0.7071068f],right_rotation:[0f,0f,0f,1f],translation:[0f,0.02f,0f],scale:[0.58f,0.58f,0.58f]}}"
         server.commands.performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), cmd)
@@ -53,18 +56,6 @@ object CoreManualPickupHandler {
 
         ManiacApi.events.subscribe<PlayerJoinedServerEvent> { event ->
             configService.syncToPlayer(event.playerId)
-        }
-
-        net.onServer(Maniaccore.MOD_ID, "world_ping") { ctx, payload ->
-            val sp = CoreNetworkHandler.currentServer?.playerList?.getPlayer(ctx.senderUuid ?: return@onServer) ?: return@onServer
-            net.sendToAll(Maniaccore.MOD_ID, "world_ping", payload)
-        }
-
-        net.onServer(Maniaccore.MOD_ID, "skillcheck_result") { ctx, payload ->
-            val pid = ctx.senderUuid ?: return@onServer
-            if (payload.get("success")?.asBoolean == true) {
-                ManiacApi.game().completeTaskReward(pid, ManiacApi.config().config.value.blixTaskReward)
-            }
         }
 
         net.onServer(Maniaccore.MOD_ID, "pickup_item") { ctx, payload ->
@@ -101,6 +92,27 @@ object CoreManualPickupHandler {
                 pickupSound, SoundSource.PLAYERS, 0.9f, 1.0f
             )
             entity.discard()
+        }
+
+        net.onServer(Maniaccore.MOD_ID, "toggle_crawl") { ctx, payload ->
+            val sp = CoreNetworkHandler.currentServer?.playerList?.getPlayer(ctx.senderUuid ?: return@onServer) ?: return@onServer
+            val crawling = payload.get("crawling")?.asBoolean ?: false
+            if (crawling) {
+                sp.forcedPose = Pose.SWIMMING
+                sp.addEffect(MobEffectInstance(MobEffects.SLOWNESS, 999999, 1, false, false))
+            } else {
+                sp.forcedPose = null
+                sp.removeEffect(MobEffects.SLOWNESS)
+            }
+        }
+
+        net.onServer(Maniaccore.MOD_ID, "client_stumble") { ctx, _ ->
+            val sp = CoreNetworkHandler.currentServer?.playerList?.getPlayer(ctx.senderUuid ?: return@onServer) ?: return@onServer
+            sp.setDeltaMovement(0.0, sp.deltaMovement.y, 0.0)
+            sp.addEffect(MobEffectInstance(MobEffects.SLOWNESS, 30, 2, false, false))
+            val sound = BuiltInRegistries.SOUND_EVENT.getOptional(ResourceLocation.fromNamespaceAndPath("maniacgameplay", "stumble"))
+                .orElse(SoundEvents.PLAYER_SMALL_FALL)
+            sp.level().playSound(null, sp.x, sp.y, sp.z, sound, SoundSource.PLAYERS, 0.9f, 0.9f)
         }
 
         net.onServer(Maniaccore.MOD_ID, "admin_update_config") { ctx, payload ->

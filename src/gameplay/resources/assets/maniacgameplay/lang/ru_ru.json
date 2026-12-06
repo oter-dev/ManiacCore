@@ -2,5 +2,7 @@
   "block.maniacgameplay.vent": "Вентиляция",
   "item.maniacgameplay.vent": "Вентиляция",
   "item.maniacgameplay.canister": "Канистра",
-  "item.maniacgameplay.student_id": "Студенческий билет"
+  "item.maniacgameplay.student_id": "Студенческий билет",
+  "item.maniacgameplay.flashlight": "Фонарик",
+  "item.maniacgameplay.battery": "Батарейка"
 }

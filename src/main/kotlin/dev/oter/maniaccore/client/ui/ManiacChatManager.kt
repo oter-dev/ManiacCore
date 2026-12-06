@@ -72,19 +72,17 @@ object ManiacChatManager {
         event.setCanceled(true)
     }
 
-    // Ставим поле ввода по центру на высоте sh - 24 (над ним помещаются ВСЕ подсказки '/'!)
+    // Позиционируем EditBox по родным координатам ванильного CommandSuggestions
     fun onChatScreenInit(event: ScreenEvent.Init.Post) {
         val screen = event.screen
         if (screen !is ChatScreen) return
         val sw = screen.width
         val sh = screen.height
-        val barW = (sw - 40).coerceAtMost(560)
-        val barX = (sw - barW) / 2
 
         val editBox = screen.children().filterIsInstance<EditBox>().firstOrNull() ?: return
-        editBox.setX(barX + 14)
-        editBox.setY(sh - 24)
-        editBox.setWidth(barW - 28)
+        editBox.setX(6)
+        editBox.setY(sh - 16)
+        editBox.setWidth(sw - 16)
     }
 
     fun renderCompactOverlay(g: GuiGraphics, screenW: Int, screenH: Int) {
@@ -142,9 +140,9 @@ object ManiacChatManager {
         g.fill(0, 38, sw, 39, HollowTheme.ACCENT_CRIMSON and 0x88FFFFFF.toInt())
         g.blit(RenderPipelines.GUI_TEXTURED, CHAT_HEADER, barX, 2, 0f, 0f, barW, 34, barW, 34)
 
-        // Листаемый список сообщений (выше footer и поля ввода, чтобы подсказки '/' не перекрывали чат)
+        // Листаемый список сообщений (выше footer и поля ввода)
         val listTop = 44
-        val listBottom = sh - 62
+        val listBottom = sh - 54
         val lineH = 22
         val maxVisible = ((listBottom - listTop) / lineH).coerceAtLeast(1)
         val total = history.size
@@ -174,15 +172,13 @@ object ManiacChatManager {
         }
         g.disableScissor()
 
-        // Нижний орнамент НАД полем ввода (подсказки '/' рисуются поверх в ChatScreen.render!)
-        g.blit(RenderPipelines.GUI_TEXTURED, CHAT_FOOTER, barX, sh - 58, 0f, 0f, barW, 24, barW, 24)
+        // Нижний орнамент НАД полем ввода и подсказками
+        g.blit(RenderPipelines.GUI_TEXTURED, CHAT_FOOTER, barX, sh - 50, 0f, 0f, barW, 24, barW, 24)
 
-        // Стильное поле ввода в центре снизу
-        val inputY = sh - 30
-        g.fill(barX, inputY, barX + barW, inputY + 22, 0xF00D0F16.toInt())
-        g.fill(barX, inputY, barX + barW, inputY + 1, HollowTheme.ACCENT_CYAN and 0xAAFFFFFF.toInt())
-        g.fill(barX, inputY + 21, barX + barW, inputY + 22, HollowTheme.BORDER)
-        g.fill(barX, inputY, barX + 3, inputY + 22, HollowTheme.ACCENT_CYAN)
+        // Широкая полоса ввода на всю ширину (совпадает с CommandSuggestions 1-в-1)
+        g.fill(2, sh - 22, sw - 2, sh - 2, 0xF00B0D12.toInt())
+        g.fill(2, sh - 22, sw - 2, sh - 21, HollowTheme.ACCENT_CYAN and 0x88FFFFFF.toInt())
+        g.fill(2, sh - 22, 5, sh - 2, HollowTheme.ACCENT_CYAN)
     }
 
     fun onChatMouseScrolled(event: ScreenEvent.MouseScrolled.Pre) {

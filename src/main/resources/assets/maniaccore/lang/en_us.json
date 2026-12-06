@@ -4,5 +4,8 @@
   "key.maniaccore.interact": "Interact / Pick Up",
   "key.maniaccore.zoom": "Camera Zoom",
   "key.maniaccore.radial": "Quick Command Wheel",
-  "key.maniaccore.look_back": "Look Back (Shoulder Cam)"
+  "key.maniaccore.look_back": "Look Back (Shoulder Cam)",
+  "key.maniaccore.crawl": "Crawl (1-block vent/bed)",
+  "key.maniaccore.lean_left": "Lean Left (Peek Corner)",
+  "key.maniaccore.lean_right": "Lean Right (Peek Corner)"
 }
