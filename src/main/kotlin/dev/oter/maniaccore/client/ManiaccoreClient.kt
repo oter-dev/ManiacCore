@@ -13,14 +13,12 @@ import dev.oter.maniaccore.client.ui.HorrorFeedbackSystem
 import dev.oter.maniaccore.client.ui.ManiacChatManager
 import dev.oter.maniaccore.client.ui.ManiacInventoryScreen
 import dev.oter.maniaccore.client.ui.ManiacPauseScreen
-import dev.oter.maniaccore.client.ui.ManiacTitleScreen
 import dev.oter.maniaccore.client.ui.tabs.AddonsTab
 import dev.oter.maniaccore.client.ui.tabs.AdminTab
 import dev.oter.maniaccore.client.ui.tabs.HomeTab
 import dev.oter.maniaccore.network.AddonMessagePayload
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.screens.PauseScreen
-import net.minecraft.client.gui.screens.TitleScreen
 import net.minecraft.client.gui.screens.inventory.InventoryScreen
 import net.neoforged.api.distmarker.Dist
 import net.neoforged.bus.api.IEventBus
@@ -66,10 +64,6 @@ class ManiaccoreClient(modEventBus: IEventBus, modContainer: ModContainer) {
     }
 
     private fun onScreenOpening(event: ScreenEvent.Opening) {
-        if (event.newScreen is TitleScreen && event.newScreen !is ManiacTitleScreen) {
-            event.setNewScreen(ManiacTitleScreen())
-            return
-        }
         if (event.newScreen is PauseScreen && event.newScreen !is ManiacPauseScreen) {
             event.setNewScreen(ManiacPauseScreen())
             return

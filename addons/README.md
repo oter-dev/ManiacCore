@@ -2,7 +2,7 @@
 
 **ManiacCore** использует модульную систему аддонов (вдохновленную архитектурой HollowEngine). Это позволяет разрабатывать любые механики (магазины, эмоции, квесты, способности маньяка, генераторы) в виде изолированных модулей, которые автоматически компилируются и загружаются ядром.
 
-При этом **вам не нужно изменять файлы самого ядра (`settings.gradle` или корневой `build.gradle`)** — система автоматически сканирует папку `addons/`.
+При этом **вам не нужно изменять файлы самого ядра (`settings.gradle` или корневой `build.gradle`)** — система автоматически сканирует папку `addons/` и подключает любые новые папки.
 
 ---
 
@@ -29,7 +29,7 @@ ManiacCore/
 ## 🛠️ Пошаговое руководство: Создание нового аддона
 
 ### Шаг 1. Создайте папку и `build.gradle`
-Создайте папку `addons/maniac-my-addon/` и положите в неё файл **`build.gradle`**:
+Создайте папку `addons/maniac-my-addon/` и положите в неё файл **`build.gradle`** (на чистом Groovy):
 
 ```groovy
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -49,12 +49,12 @@ repositories {
     mavenCentral()
 }
 
-// Автоматически подтягивает все зависимости ядра и Minecraft
+// Даёт аддону доступ ко всем классам ядра, Minecraft и NeoForge
 evaluationDependsOn(':')
 
 dependencies {
-    compileOnly rootProject.sourceSets.main.compileClasspath
-    compileOnly rootProject.sourceSets.main.output
+    compileOnly project(':')
+    compileOnly files(rootProject.sourceSets.main.runtimeClasspath)
     compileOnly 'org.jetbrains.kotlinx:kotlinx-coroutines-core:1.10.1'
     compileOnly 'com.google.code.gson:gson:2.11.0'
 }
@@ -69,7 +69,7 @@ processResources {
 ```
 
 ### Шаг 2. Создайте дескриптор `META-INF/plugin.properties`
-В папке `src/main/resources/META-INF/` создайте файл **`plugin.properties`**:
+В папке `src/main/resources/META-INF/` создайте файл **`plugin.properties`** (в кодировке **UTF-8**, чтобы поддерживалась кириллица):
 
 ```properties
 id=maniac-my-addon
@@ -113,7 +113,7 @@ class MyAddonEntrypoint : ManiacAddonEntrypoint {
             val hub = ManiacApi.hubOrNull()
             if (hub != null) {
                 // Регистрируем вкладку в Hub (открывается по клавише M)
-                myTabDisposable = hub.registerTab(MyCustomTab())
+                // myTabDisposable = hub.registerTab(MyCustomTab())
             }
         }
     }
@@ -183,13 +183,14 @@ val role = ManiacApi.game().matchState.value.players[playerUuid]?.role // LOBBY,
 
 ## 🚀 Сборка и Запуск
 
-Чтобы скомпилировать ядро, все аддоны (включая ваш новый) и запустить клиент с ними:
+Чтобы скомпилировать ядро, все аддоны в папке `addons/` и запустить клиент с ними:
 
 ```bash
 nix-shell --run './gradlew syncAddons build runClient -Dorg.gradle.java.home="$JAVA_HOME"'
 ```
 
 Gradle автоматически:
-1. Соберёт все аддоны из папки `addons/` в отдельные `.jar` файлы.
-2. Скопирует их в `run/maniaccore/addons/`.
-3. Запустит клиент Minecraft, где ядро подгрузит ваш аддон на лету!
+1. Найдёт любые новые папки в `addons/`.
+2. Соберёт их в отдельные `.jar` файлы.
+3. Скопирует в `run/maniaccore/addons/`.
+4. Запустит клиент Minecraft, где ядро подгрузит ваш аддон на лету!

@@ -1,13 +1,13 @@
 package dev.oter.maniacaddon.emotes
 
 import dev.oter.maniaccore.api.ui.HollowTheme
-import dev.oter.maniaccore.client.KeyInputHandler
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.MouseButtonEvent
 import net.minecraft.network.chat.Component
 import net.minecraft.sounds.SoundEvents
+import org.lwjgl.glfw.GLFW
 import kotlin.math.PI
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -17,17 +17,20 @@ class EmoteWheelScreen : Screen(Component.literal("Барабан эмоций")
     private val emotes = EmoteType.entries
     private var hoveredIndex = -1
     private var lastHoveredIndex = -1
-    private var openedWithKeyDown = false
 
-    override fun init() {
-        super.init()
-        openedWithKeyDown = KeyInputHandler.EMOTE_KEY.isDown
-    }
+    private fun getWindowHandle(): Long = runCatching {
+        val w = Minecraft.getInstance().window ?: return 0L
+        val f = runCatching { w::class.java.getDeclaredField("window") }.getOrNull()
+            ?: w::class.java.getDeclaredField("handle")
+        f.isAccessible = true
+        f.getLong(w)
+    }.getOrDefault(0L)
 
     override fun tick() {
         super.tick()
-        // Если игрок зажал H, выбрал сектор и отпустил H — автоматически активируем выбранную эмоцию!
-        if (openedWithKeyDown && !KeyInputHandler.EMOTE_KEY.isDown) {
+        val windowHandle = getWindowHandle()
+        val hDown = if (windowHandle != 0L) GLFW.glfwGetKey(windowHandle, GLFW.GLFW_KEY_H) == GLFW.GLFW_PRESS else false
+        if (!hDown) {
             if (hoveredIndex != -1) {
                 triggerSelectedEmote()
             } else {
@@ -64,7 +67,6 @@ class EmoteWheelScreen : Screen(Component.literal("Барабан эмоций")
             lastHoveredIndex = hoveredIndex
         }
 
-        // 1. Отрисовка лепестков барабана
         val sectorAngleDeg = 360.0 / emotes.size
         for (i in emotes.indices) {
             val emote = emotes[i]
@@ -88,12 +90,10 @@ class EmoteWheelScreen : Screen(Component.literal("Барабан эмоций")
             guiGraphics.drawCenteredString(font, emote.displayName, tx, ty - 4, labelColor)
         }
 
-        // 2. Внутренний круг
         guiGraphics.fill(cx - innerRadius, cy - innerRadius, cx + innerRadius, cy + innerRadius, 0xEE090A0F.toInt())
         val centerBorderColor = if (hoveredIndex != -1) emotes[hoveredIndex].accentColor else HollowTheme.BORDER
         drawCircularOutline(guiGraphics, cx, cy, innerRadius, centerBorderColor)
 
-        // 3. Текст по центру
         if (hoveredIndex != -1) {
             val selected = emotes[hoveredIndex]
             guiGraphics.drawCenteredString(font, "► ЭМОЦИЯ ◄", cx, cy - 18, selected.accentColor)

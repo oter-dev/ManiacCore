@@ -27,7 +27,9 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import net.neoforged.fml.loading.FMLPaths
 import java.io.InputStream
+import java.io.InputStreamReader
 import java.net.URLClassLoader
+import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Properties
@@ -102,7 +104,7 @@ class AddonManager(private val runtimeSide: RuntimeSide) : AddonQueryService {
         }
 
         val ordered = topologicalSort(discovered.values.toList())
-        val loadedIds = mutableListOf<String>()
+        val loadedIds = mutableListOf(Maniaccore.MOD_ID)
         val failedIds = linkedMapOf<String, String>()
 
         for (candidate in ordered) {
@@ -208,7 +210,10 @@ class AddonManager(private val runtimeSide: RuntimeSide) : AddonQueryService {
     }.getOrNull()
 
     private fun parseProperties(input: InputStream): AddonDescriptor? {
-        val props = Properties().apply { load(input) }
+        val props = Properties()
+        InputStreamReader(input, StandardCharsets.UTF_8).use { reader ->
+            props.load(reader)
+        }
         val id = props.getProperty("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         val entry = props.getProperty("entry")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
         return AddonDescriptor(

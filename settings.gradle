@@ -12,9 +12,9 @@ plugins {
 
 rootProject.name = 'ManiacCore'
 
-// Автоматически находит любые папки внутри addons/ и подключает их как подпроекты
+// Автоматически подключает любые аддоны (и с build.gradle, и с build.gradle.kts)
 file('addons').eachDir { dir ->
-    if (new File(dir, 'build.gradle').exists()) {
+    if (new File(dir, 'build.gradle').exists() || new File(dir, 'build.gradle.kts').exists()) {
         include ":addons:${dir.name}"
     }
 }
