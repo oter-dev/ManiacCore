@@ -1,7 +1,17 @@
 {
   "vent_enter": { "sounds": [ "maniacgameplay:vent_enter" ] },
-  "vent_crawl": { "sounds": [ "maniacgameplay:vent_crawl" ] },
   "vent_exit": { "sounds": [ "maniacgameplay:vent_exit" ] },
+  "vent_crawl": { "sounds": [ "maniacgameplay:vent_crawl" ] },
   "pickup_item": { "sounds": [ "maniacgameplay:pickup_item" ] },
-  "blix_absorb": { "sounds": [ "maniacgameplay:blix_absorb" ] }
+  "blix_absorb": { "sounds": [ "maniacgameplay:blix_absorb" ] },
+  "door_lock": { "sounds": [ "maniacgameplay:door_lock" ] },
+  "door_unlock": { "sounds": [ "maniacgameplay:door_unlock" ] },
+  "door_locked_rattle": { "sounds": [ "maniacgameplay:door_locked_rattle" ] },
+  "door_bash": { "sounds": [ "maniacgameplay:door_bash" ] },
+  "lockpick_fail": { "sounds": [ "maniacgameplay:lockpick_fail" ] },
+  "flashlight_click": { "sounds": [ "maniacgameplay:flashlight_click" ] },
+  "flashlight_hum": { "sounds": [ "maniacgameplay:flashlight_hum" ] },
+  "power_off": { "sounds": [ "maniacgameplay:power_off" ] },
+  "stumble": { "sounds": [ "maniacgameplay:stumble" ] },
+  "lean_rustle": { "sounds": [ "maniacgameplay:lean_rustle" ] }
 }

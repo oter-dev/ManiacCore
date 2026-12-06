@@ -10,28 +10,41 @@ import dev.oter.maniaccore.network.CoreNetworkHandler
 import net.minecraft.core.registries.BuiltInRegistries
 import net.minecraft.network.chat.Component
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.server.level.ServerLevel
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundEvents
 import net.minecraft.sounds.SoundSource
-import net.minecraft.world.entity.item.ItemEntity
+import net.minecraft.world.entity.Display
+import net.minecraft.world.entity.EntityType
 import net.minecraft.world.item.ItemStack
+import kotlin.random.Random
 
 object CoreManualPickupHandler {
-    const val MANUAL_PICKUP_TAG = "maniac_manual_pickup"
-
-    // Спавнит предмет с задержкой подбора 32767 тиков (~27 минут),
-    // благодаря чему автоподбор заблокирован намертво без ломких ивентов!
     fun spawnManualItem(player: ServerPlayer, itemId: String, count: Int): Boolean {
         val rl = ResourceLocation.tryParse(itemId) ?: return false
         val item = BuiltInRegistries.ITEM.getValue(rl)
         val stack = ItemStack(item, count.coerceIn(1, 64))
         if (stack.isEmpty) return false
+        return spawnManualStack(player.level(), player.x, player.y, player.z, stack)
+    }
 
-        val entity = ItemEntity(player.level(), player.x, player.y + 0.15, player.z, stack)
-        entity.setDeltaMovement(0.0, 0.05, 0.0)
-        entity.setPickUpDelay(32767)
-        entity.addTag(MANUAL_PICKUP_TAG)
-        player.level().addFreshEntity(entity)
+    // Спавнит любой ItemStack плашмя на полу без вращения (используется и при выпадении Студенческого билета!)
+    fun spawnManualStack(level: ServerLevel, x: Double, y: Double, z: Double, rawStack: ItemStack): Boolean {
+        if (rawStack.isEmpty) return false
+        val stack = rawStack.copy().apply {
+            set(Maniaccore.MANUAL_LOOT.get(), true)
+        }
+
+        val display = Display.ItemDisplay(EntityType.ITEM_DISPLAY, level)
+        display.setPos(x, y + 0.03, z)
+        display.yRot = Random.nextFloat() * 360f
+        display.getSlot(0)?.set(stack)
+        level.addFreshEntity(display)
+
+        // Укладываем предмет плашмя на пол (поворот по X на 90 градусов)
+        val server = level.server
+        val cmd = "data merge entity ${display.stringUUID} {transformation:{left_rotation:[0.7071068f,0f,0f,0.7071068f],right_rotation:[0f,0f,0f,1f],translation:[0f,0.02f,0f],scale:[0.58f,0.58f,0.58f]}}"
+        server.commands.performPrefixedCommand(server.createCommandSourceStack().withSuppressedOutput(), cmd)
         return true
     }
 
@@ -42,7 +55,18 @@ object CoreManualPickupHandler {
             configService.syncToPlayer(event.playerId)
         }
 
-        // Ручной подбор по нажатию [F] или клику ПКМ
+        net.onServer(Maniaccore.MOD_ID, "world_ping") { ctx, payload ->
+            val sp = CoreNetworkHandler.currentServer?.playerList?.getPlayer(ctx.senderUuid ?: return@onServer) ?: return@onServer
+            net.sendToAll(Maniaccore.MOD_ID, "world_ping", payload)
+        }
+
+        net.onServer(Maniaccore.MOD_ID, "skillcheck_result") { ctx, payload ->
+            val pid = ctx.senderUuid ?: return@onServer
+            if (payload.get("success")?.asBoolean == true) {
+                ManiacApi.game().completeTaskReward(pid, ManiacApi.config().config.value.blixTaskReward)
+            }
+        }
+
         net.onServer(Maniaccore.MOD_ID, "pickup_item") { ctx, payload ->
             val playerId = ctx.senderUuid ?: return@onServer
             val server = CoreNetworkHandler.currentServer ?: return@onServer
@@ -52,23 +76,31 @@ object CoreManualPickupHandler {
             if (role == DormRole.SPECTATOR) return@onServer
 
             val entityId = payload.get("entityId")?.asInt ?: return@onServer
-            val entity = player.level().getEntity(entityId) as? ItemEntity ?: return@onServer
+            val entity = player.level().getEntity(entityId) as? Display.ItemDisplay ?: return@onServer
             if (!entity.isAlive || entity.distanceToSqr(player) > 20.25) return@onServer
 
-            val stack = entity.item.copy()
-            if (stack.isEmpty) return@onServer
-
-            if (player.inventory.add(stack)) {
-                entity.level().playSound(
-                    null, player.x, player.y, player.z,
-                    SoundEvents.ITEM_PICKUP, SoundSource.PLAYERS, 0.7f, 1.1f
-                )
-                if (stack.isEmpty) {
-                    entity.discard()
-                } else {
-                    entity.item = stack
-                }
+            val maxSlot = if (player.isCreative) 8 else 4
+            val selectedSlot = player.inventory.selectedSlot.coerceIn(0, maxSlot)
+            val currentInHand = player.inventory.getItem(selectedSlot)
+            if (!currentInHand.isEmpty) {
+                player.displayClientMessage(Component.literal("§cРука занята! Освободите текущий слот."), true)
+                return@onServer
             }
+
+            val raw = entity.getSlot(0)?.get() ?: return@onServer
+            if (raw.isEmpty || raw.get(Maniaccore.MANUAL_LOOT.get()) != true) return@onServer
+
+            val giveStack = raw.copy().apply { remove(Maniaccore.MANUAL_LOOT.get()) }
+            player.inventory.setItem(selectedSlot, giveStack)
+
+            val pickupSound = BuiltInRegistries.SOUND_EVENT
+                .getOptional(ResourceLocation.fromNamespaceAndPath("maniacgameplay", "pickup_item"))
+                .orElse(SoundEvents.ITEM_PICKUP)
+            player.level().playSound(
+                null, player.x, player.y, player.z,
+                pickupSound, SoundSource.PLAYERS, 0.9f, 1.0f
+            )
+            entity.discard()
         }
 
         net.onServer(Maniaccore.MOD_ID, "admin_update_config") { ctx, payload ->

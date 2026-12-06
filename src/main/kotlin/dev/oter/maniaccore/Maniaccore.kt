@@ -1,5 +1,6 @@
 package dev.oter.maniaccore
 
+import com.mojang.serialization.Codec
 import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.addon.AddonQueryService
 import dev.oter.maniaccore.api.addon.RuntimeSide
@@ -19,12 +20,17 @@ import dev.oter.maniaccore.core.profile.CoreProfileService
 import dev.oter.maniaccore.core.server.CoreServerEvents
 import dev.oter.maniaccore.core.storage.JsonProfileStorage
 import dev.oter.maniaccore.network.CoreNetworkHandler
+import net.minecraft.core.component.DataComponentType
+import net.minecraft.core.registries.Registries
+import net.minecraft.network.codec.ByteBufCodecs
 import net.neoforged.bus.api.IEventBus
 import net.neoforged.fml.ModContainer
 import net.neoforged.fml.common.Mod
 import net.neoforged.fml.event.lifecycle.FMLCommonSetupEvent
 import net.neoforged.fml.loading.FMLEnvironment
 import net.neoforged.neoforge.common.NeoForge
+import net.neoforged.neoforge.registries.DeferredHolder
+import net.neoforged.neoforge.registries.DeferredRegister
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.Logger
 
@@ -35,10 +41,19 @@ class Maniaccore(val modEventBus: IEventBus, val modContainer: ModContainer) {
         val LOGGER: Logger = LogManager.getLogger(MOD_ID)
         lateinit var addonManager: AddonManager
             private set
+
+        val DATA_COMPONENTS: DeferredRegister.DataComponents =
+            DeferredRegister.createDataComponents(Registries.DATA_COMPONENT_TYPE, MOD_ID)
+
+        val MANUAL_LOOT: DeferredHolder<DataComponentType<*>, DataComponentType<Boolean>> =
+            DATA_COMPONENTS.registerComponentType("manual_loot") { builder ->
+                builder.persistent(Codec.BOOL).networkSynchronized(ByteBufCodecs.BOOL)
+            }
     }
 
     init {
         LOGGER.info("Bootstrapping ManiacCore Engine (MC 1.21.10 / NeoForge)")
+        DATA_COMPONENTS.register(modEventBus)
 
         val storage = JsonProfileStorage()
         val profileService = CoreProfileService(storage)

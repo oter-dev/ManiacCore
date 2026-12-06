@@ -1,5 +1,8 @@
 {
+  "key.category.maniaccore.maniaccore": "ManiacCore: Controls",
   "key.maniaccore.menu": "Open Maniac Hub",
-  "key.categories.maniaccore": "ManiacCore",
-  "mod.maniaccore.name": "ManiacCore"
+  "key.maniaccore.interact": "Interact / Pick Up",
+  "key.maniaccore.zoom": "Camera Zoom",
+  "key.maniaccore.radial": "Quick Command Wheel",
+  "key.maniaccore.look_back": "Look Back (Shoulder Cam)"
 }

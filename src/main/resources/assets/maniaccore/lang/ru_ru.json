@@ -1,5 +1,8 @@
 {
-  "key.maniaccore.menu": "Открыть Maniac Hub",
-  "key.categories.maniaccore": "ManiacCore",
-  "mod.maniaccore.name": "ManiacCore"
+  "key.category.maniaccore.maniaccore": "ManiacCore: Управление",
+  "key.maniaccore.menu": "Центр управления (Hub)",
+  "key.maniaccore.interact": "Взаимодействие / Подобрать",
+  "key.maniaccore.zoom": "Приблизить камеру",
+  "key.maniaccore.radial": "Колесо быстрых команд",
+  "key.maniaccore.look_back": "Взгляд назад (через плечо)"
 }

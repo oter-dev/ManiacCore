@@ -5,6 +5,7 @@ import dev.oter.maniaccore.api.event.ClientVisualTickEvent
 import dev.oter.maniaccore.api.game.DormRole
 import dev.oter.maniaccore.api.particles.ClientPlayerVisualSnapshot
 import dev.oter.maniaccore.client.ui.BlixHudAnimator
+import dev.oter.maniaccore.client.ui.HorrorFeedbackSystem
 import dev.oter.maniaccore.client.ui.HubScreen
 import net.minecraft.client.Minecraft
 import net.neoforged.neoforge.client.event.ClientTickEvent
@@ -13,20 +14,69 @@ import kotlin.math.abs
 
 object ClientEvents {
     private var tickCounter = 0L
+    private var wasJumpDown = false
+    private var lastStaminaSpendMs = 0L
+    private var lastPickupClickMs = 0L
+
+    @Volatile
+    var isExhausted: Boolean = false
+        private set
+
+    // Инерционный шлейф полосы стамины (как в Souls/хоррор-играх)
+    @Volatile
+    var displayTrailStamina: Float = 100f
+        private set
+
+    fun onClientTickPre(event: ClientTickEvent.Pre) {
+        val mc = Minecraft.getInstance()
+        val player = mc.player ?: return
+        val cfg = ManiacApi.config().config.value
+        val role = ManiacApi.game().matchState.value.players[player.uuid]?.role ?: DormRole.LOBBY
+
+        if (role != DormRole.SPECTATOR && !player.isCreative && mc.screen == null) {
+            // Ограничиваем активный слот хотбара первыми 5 слотами (0..4) в выживании/приключении
+            if (player.inventory.selectedSlot > 4) {
+                player.inventory.selectedSlot = 0
+            }
+
+            // При полном истощении запрещаем спринт и прыжки
+            if (isExhausted || BlixHudAnimator.currentStamina <= 0.5f) {
+                player.isSprinting = false
+                mc.options.keySprint.isDown = false
+                mc.options.keyJump.isDown = false
+            }
+
+            // Отслеживаем реальный прыжок и списываем большую часть стамины
+            val jumpDown = mc.options.keyJump.isDown
+            if (jumpDown && !wasJumpDown && player.onGround() && !player.isInWater) {
+                if (BlixHudAnimator.currentStamina >= 2f) {
+                    BlixHudAnimator.currentStamina = (BlixHudAnimator.currentStamina - cfg.staminaJumpCost).coerceAtLeast(0f)
+                    lastStaminaSpendMs = System.currentTimeMillis()
+                    if (BlixHudAnimator.currentStamina <= 0.5f) {
+                        isExhausted = true
+                        player.isSprinting = false
+                    }
+                } else {
+                    mc.options.keyJump.isDown = false
+                }
+            }
+            wasJumpDown = jumpDown
+        }
+    }
 
     fun onClientTick(event: ClientTickEvent.Post) {
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
         val cfg = ManiacApi.config().config.value
+        val now = System.currentTimeMillis()
 
-        // Блокируем ванильный перенос в левую руку по [F], если включено в конфиге
+        BlixWorldOrbManager.tickClient()
+        HorrorFeedbackSystem.onClientTick(event)
+
         if (cfg.disableOffhandSwap && mc.screen == null) {
-            while (mc.options.keySwapOffhand.consumeClick()) {
-                // Поглощаем событие, чтобы F не перекладывала предметы
-            }
+            while (mc.options.keySwapOffhand.consumeClick()) {}
         }
 
-        // Обновляем ближайшую подсказку [F] и срабатывание по F
         CorePromptService.tickRefresh()
         if (mc.screen == null && ManiacApi.ventsOrNull()?.isLocalPlayerInVent() != true) {
             while (KeyInputHandler.INTERACT_KEY.consumeClick()) {
@@ -34,27 +84,54 @@ object ClientEvents {
             }
         }
 
-        // Открытие Hub по [M]
         while (KeyInputHandler.MENU_KEY.consumeClick()) {
             if (mc.screen == null && ManiacApi.ventsOrNull()?.isLocalPlayerInVent() != true) {
                 mc.setScreen(HubScreen("home"))
             }
         }
 
-        // Обновление выносливости (Stamina)
         val role = ManiacApi.game().matchState.value.players[player.uuid]?.role ?: DormRole.LOBBY
-        val maxStam = cfg.maxStamina
-        if (role == DormRole.SPECTATOR || role == DormRole.LOBBY) {
+        val maxStam = cfg.maxStamina.coerceAtLeast(10f)
+        if (role == DormRole.SPECTATOR || player.isCreative) {
             BlixHudAnimator.currentStamina = maxStam
+            displayTrailStamina = maxStam
+            isExhausted = false
         } else {
-            val deltaSec = 0.05f
-            if (player.isSprinting) {
-                BlixHudAnimator.currentStamina = (BlixHudAnimator.currentStamina - cfg.staminaDrainPerSec * deltaSec).coerceAtLeast(0f)
+            val dt = 0.05f
+            val dx = abs(player.x - player.xo)
+            val dz = abs(player.z - player.zo)
+            val isMoving = (dx * dx + dz * dz) > 0.0005
+
+            if (player.isSprinting && !isExhausted && isMoving) {
+                BlixHudAnimator.currentStamina = (BlixHudAnimator.currentStamina - cfg.staminaSprintDrainPerSec * dt).coerceAtLeast(0f)
+                lastStaminaSpendMs = now
                 if (BlixHudAnimator.currentStamina <= 0.5f) {
+                    isExhausted = true
                     player.isSprinting = false
                 }
             } else {
-                BlixHudAnimator.currentStamina = (BlixHudAnimator.currentStamina + cfg.staminaRegenPerSec * deltaSec).coerceAtMost(maxStam)
+                if (isExhausted) player.isSprinting = false
+
+                val requiredDelay = if (isExhausted) cfg.staminaExhaustedDelayMs else cfg.staminaRegenDelayMs
+                if (now - lastStaminaSpendMs >= requiredDelay) {
+                    val regenRate = when {
+                        isExhausted -> cfg.staminaExhaustedRegenPerSec
+                        isMoving -> cfg.staminaRegenWalkPerSec
+                        else -> cfg.staminaRegenIdlePerSec
+                    }
+                    BlixHudAnimator.currentStamina = (BlixHudAnimator.currentStamina + regenRate * dt).coerceAtMost(maxStam)
+                    if (isExhausted && BlixHudAnimator.currentStamina >= maxStam * (cfg.staminaExhaustedThreshold / 100f)) {
+                        isExhausted = false
+                    }
+                }
+            }
+
+            // Плавный инерционный хвост на полосе стамины
+            val cur = BlixHudAnimator.currentStamina
+            displayTrailStamina = if (displayTrailStamina > cur) {
+                (displayTrailStamina - 0.8f).coerceAtLeast(cur)
+            } else {
+                cur
             }
         }
 
@@ -79,12 +156,25 @@ object ClientEvents {
         ManiacApi.events.post(ClientVisualTickEvent(tickCounter, snapshots, ClientParticleBridge))
     }
 
-    // Позволяет подбирать предмет с пола и на ПКМ по пустому месту/блоку
-    fun onRightClickEmpty(event: PlayerInteractEvent.RightClickEmpty) {
-        if (!event.level.isClientSide) return
+    private fun tryPickupOnRightClick() {
+        val now = System.currentTimeMillis()
+        if (now - lastPickupClickMs < 150L) return
         val prompt = CorePromptService.currentPrompt() ?: return
-        if (prompt.action == "Собрать") {
+        if (prompt.action == "Подобрать") {
+            lastPickupClickMs = now
             prompt.onTrigger()
         }
+    }
+
+    fun onRightClickEmpty(event: PlayerInteractEvent.RightClickEmpty) {
+        if (event.level.isClientSide) tryPickupOnRightClick()
+    }
+
+    fun onRightClickBlock(event: PlayerInteractEvent.RightClickBlock) {
+        if (event.level.isClientSide) tryPickupOnRightClick()
+    }
+
+    fun onRightClickItem(event: PlayerInteractEvent.RightClickItem) {
+        if (event.level.isClientSide) tryPickupOnRightClick()
     }
 }

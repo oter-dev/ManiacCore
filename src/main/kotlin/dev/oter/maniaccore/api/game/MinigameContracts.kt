@@ -20,12 +20,22 @@ enum class DormRole(val displayName: String, val accentHex: Int) {
     ADMIN("Куратор", 0xFFFBBF24.toInt())
 }
 
+enum class InjuryState(val displayName: String, val accentHex: Int) {
+    HEALTHY("Здоров", 0xFF10B981.toInt()),
+    INJURED("Ранен", 0xFFF59E0B.toInt()),
+    DOWNED("При смерти", 0xFFE11D48.toInt()),
+    DEAD("Выбыл", 0xFF71717A.toInt())
+}
+
 data class DormPlayerInfo(
     val uuid: UUID,
     val name: String,
     val role: DormRole,
     val alive: Boolean,
-    val tasksDone: Int = 0
+    val tasksDone: Int = 0,
+    val injury: InjuryState = InjuryState.HEALTHY,
+    val bleedoutSeconds: Int = 0,
+    val adrenalineUsed: Boolean = false
 )
 
 data class MatchStateSnapshot(

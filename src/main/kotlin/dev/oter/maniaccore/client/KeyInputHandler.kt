@@ -24,8 +24,32 @@ object KeyInputHandler {
         CATEGORY
     )
 
+    val ZOOM_KEY = KeyMapping(
+        "key.maniaccore.zoom",
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_C,
+        CATEGORY
+    )
+
+    val RADIAL_KEY = KeyMapping(
+        "key.maniaccore.radial",
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_G,
+        CATEGORY
+    )
+
+    val LOOK_BACK_KEY = KeyMapping(
+        "key.maniaccore.look_back",
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_LEFT_ALT,
+        CATEGORY
+    )
+
     fun registerKeys(event: RegisterKeyMappingsEvent) {
         event.register(MENU_KEY)
         event.register(INTERACT_KEY)
+        event.register(ZOOM_KEY)
+        event.register(RADIAL_KEY)
+        event.register(LOOK_BACK_KEY)
     }
 }

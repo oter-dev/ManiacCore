@@ -5,11 +5,13 @@ import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.game.DormRole
 import dev.oter.maniaccore.api.ui.HollowTheme
 import dev.oter.maniaccore.api.ui.HudCanvas
+import dev.oter.maniaccore.client.ClientEvents
 import dev.oter.maniaccore.client.CorePromptService
 import net.minecraft.client.DeltaTracker
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.components.PlayerFaceRenderer
+import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.resources.ResourceLocation
 import net.neoforged.neoforge.client.event.RegisterGuiLayersEvent
 import net.neoforged.neoforge.client.event.RenderGuiLayerEvent
@@ -18,6 +20,36 @@ import kotlin.math.sin
 
 object DormHudOverlay {
     val HUD_LAYER_ID: ResourceLocation = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "dorm_hud")
+
+    private val HIDDEN_VANILLA_PATHS = setOf(
+        "experience_bar",
+        "experience_level",
+        "contextual_info_bar",
+        "contextual_info_bar_background",
+        "jump_meter",
+        "locator_bar",
+        "hotbar",
+        "selected_item_name",
+        "chat",
+        "crosshair",
+        "player_list"
+    )
+
+    object Textures {
+        val FRAME_AVATAR = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/frame_avatar.png")
+        val BAR_HP_BG = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/bar_hp_bg.png")
+        val BAR_HP_FILL = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/bar_hp_fill.png")
+        val BAR_STAMINA_BG = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/bar_stamina_bg.png")
+        val BAR_STAMINA_FILL = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/bar_stamina_fill.png")
+        val PROMPT_BG = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/prompt_bg.png")
+        val BLIX_ICON = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/blix_icon.png")
+        val BLIX_ORB = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/blix_orb.png")
+        val HOTBAR_BG = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/hotbar_bg.png")
+        val HOTBAR_CREATIVE_BG = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/hotbar_creative_bg.png")
+        val HOTBAR_SELECTED = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/hotbar_selected.png")
+        val HOTBAR_OFFHAND = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/hotbar_offhand.png")
+        val CROSSHAIR = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/crosshair.png")
+    }
 
     fun registerLayers(event: RegisterGuiLayersEvent) {
         event.registerAboveAll(HUD_LAYER_ID, ::renderLayer)
@@ -34,7 +66,8 @@ object DormHudOverlay {
 
         if (event.name == VanillaGuiLayers.PLAYER_HEALTH ||
             event.name == VanillaGuiLayers.ARMOR_LEVEL ||
-            event.name == VanillaGuiLayers.FOOD_LEVEL
+            event.name == VanillaGuiLayers.FOOD_LEVEL ||
+            (event.name.namespace == "minecraft" && event.name.path in HIDDEN_VANILLA_PATHS)
         ) {
             event.setCanceled(true)
         }
@@ -44,109 +77,147 @@ object DormHudOverlay {
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
         if (mc.options.hideGui) return
-
         if (ManiacApi.ventsOrNull()?.isLocalPlayerInVent() == true) return
 
-        val font = mc.font
         val screenW = mc.window.guiScaledWidth
         val screenH = mc.window.guiScaledHeight
+        val font = mc.font
         val match = ManiacApi.game().matchState.value
         val balance = ManiacApi.economy().localBalance.value
         val myRole = match.players[player.uuid]?.role ?: DormRole.LOBBY
         val cfg = ManiacApi.config().config.value
 
-        // 1. ВЕРХ-ЛЕВО: Лицо игрока + полосы ХП и Стамины
-        val boxX = 10
-        val boxY = 10
-        val avatarSize = 28
+        // 1. ВЕРХ-ЛЕВО: Аватар (32x32) + ХП (128x16) + Стамина (128x12) строго 1-в-1 к текстурам!
+        val boxX = 12
+        val boxY = 12
+        val frameSize = 32
+        val avatarSize = 24
 
-        guiGraphics.fill(boxX, boxY, boxX + avatarSize + 6, boxY + avatarSize + 6, 0xE609090B.toInt())
-        drawBorder(guiGraphics, boxX, boxY, avatarSize + 6, avatarSize + 6, myRole.accentHex)
         runCatching {
-            PlayerFaceRenderer.draw(guiGraphics, player.skin, boxX + 3, boxY + 3, avatarSize)
+            PlayerFaceRenderer.draw(guiGraphics, player.skin, boxX + 4, boxY + 4, avatarSize)
         }
+        guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.FRAME_AVATAR, boxX, boxY, 0f, 0f, frameSize, frameSize, frameSize, frameSize)
 
-        val barX = boxX + avatarSize + 10
-        val barW = 132
+        val barX = boxX + frameSize + 8
+        val barW = 128
 
         val timeText = if (match.remainingSeconds > 0) {
-            "%02d:%02d".format(match.remainingSeconds / 60, match.remainingSeconds % 60)
+            " • %02d:%02d".format(match.remainingSeconds / 60, match.remainingSeconds % 60)
         } else ""
-        guiGraphics.drawString(font, "${myRole.displayName} ${if (timeText.isNotEmpty()) "• $timeText" else ""}", barX, boxY + 1, myRole.accentHex, true)
+        guiGraphics.drawString(font, "${myRole.displayName}$timeText", barX, boxY - 2, myRole.accentHex, true)
 
         val hpRatio = (player.health / player.maxHealth.coerceAtLeast(1f)).coerceIn(0f, 1f)
-        val hpY = boxY + 12
-        val hpH = 9
-        guiGraphics.fill(barX, hpY, barX + barW, hpY + hpH, 0xCC111116.toInt())
-        drawBorder(guiGraphics, barX, hpY, barW, hpH, 0xFF3A1D26.toInt())
-        val hpFill = ((barW - 2) * hpRatio).toInt()
-        if (hpFill > 0) {
-            guiGraphics.fill(barX + 1, hpY + 1, barX + 1 + hpFill, hpY + hpH - 1, 0xFFE11D48.toInt())
-            guiGraphics.fill(barX + 1, hpY + 1, barX + 1 + hpFill, hpY + 3, 0xFFFB7185.toInt())
+        val hpY = boxY + 8
+        val hpH = 16
+        guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.BAR_HP_BG, barX, hpY, 0f, 0f, barW, hpH, barW, hpH)
+        val hpFillW = ((barW - 4) * hpRatio).toInt()
+        if (hpFillW > 0) {
+            guiGraphics.enableScissor(barX + 2, hpY + 2, barX + 2 + hpFillW, hpY + hpH - 2)
+            guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.BAR_HP_FILL, barX + 2, hpY + 2, 0f, 0f, barW - 4, hpH - 4, barW - 4, hpH - 4)
+            guiGraphics.disableScissor()
         }
-        val hpText = "${player.health.toInt()}/${player.maxHealth.toInt()}"
-        guiGraphics.drawString(font, hpText, barX + barW + 6, hpY + 1, 0xFFF4F4F5.toInt(), true)
+        guiGraphics.drawString(font, "${player.health.toInt()}/${player.maxHealth.toInt()}", barX + barW + 6, hpY + 4, HollowTheme.TEXT_PRIMARY, true)
 
         val maxStam = cfg.maxStamina.coerceAtLeast(1f)
         val stamRatio = (BlixHudAnimator.currentStamina / maxStam).coerceIn(0f, 1f)
-        val stamY = hpY + 12
-        val stamH = 7
-        guiGraphics.fill(barX, stamY, barX + barW, stamY + stamH, 0xCC111116.toInt())
-        drawBorder(guiGraphics, barX, stamY, barW, stamH, 0xFF1F2A38.toInt())
-        val stamFill = ((barW - 2) * stamRatio).toInt()
-        if (stamFill > 0) {
-            val stamColor = if (stamRatio < 0.2f) 0xFFF59E0B.toInt() else 0xFF38BDF8.toInt()
-            guiGraphics.fill(barX + 1, stamY + 1, barX + 1 + stamFill, stamY + stamH - 1, stamColor)
+        val trailRatio = (ClientEvents.displayTrailStamina / maxStam).coerceIn(0f, 1f)
+        val stamY = hpY + hpH + 2
+        val stamH = 12
+
+        guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.BAR_STAMINA_BG, barX, stamY, 0f, 0f, barW, stamH, barW, stamH)
+        val trailW = ((barW - 4) * trailRatio).toInt()
+        if (trailW > 0) {
+            guiGraphics.fill(barX + 2, stamY + 2, barX + 2 + trailW, stamY + stamH - 2, 0x88FBBF24.toInt())
+        }
+        val stamFillW = ((barW - 4) * stamRatio).toInt()
+        if (stamFillW > 0) {
+            guiGraphics.enableScissor(barX + 2, stamY + 2, barX + 2 + stamFillW, stamY + stamH - 2)
+            guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.BAR_STAMINA_FILL, barX + 2, stamY + 2, 0f, 0f, barW - 4, stamH - 4, barW - 4, stamH - 4)
+            guiGraphics.disableScissor()
+            if (ClientEvents.isExhausted) {
+                guiGraphics.fill(barX + 2, stamY + 2, barX + 2 + stamFillW, stamY + stamH - 2, 0x88E11D48.toInt())
+            }
+        }
+        val stamLabel = if (ClientEvents.isExhausted) "УСТАЛОСТЬ" else "${BlixHudAnimator.currentStamina.toInt()}%"
+        val stamColor = if (ClientEvents.isExhausted) HollowTheme.ACCENT_CRIMSON else HollowTheme.ACCENT_CYAN
+        guiGraphics.drawString(font, stamLabel, barX + barW + 6, stamY + 2, stamColor, true)
+
+        val phaseLine = match.phase.displayName +
+                if (match.totalSurvivors > 0) " • Выживших: ${match.survivorsAlive}/${match.totalSurvivors}" else ""
+        guiGraphics.drawString(font, phaseLine, boxX, boxY + frameSize + 6, HollowTheme.TEXT_SECONDARY, true)
+
+        // 2. НОВЫЙ КАСТОМНЫЙ ХОТБАР (5 слотов в Выживании/Приключении, 9 слотов в Креативе, БЕЗ опыта!)
+        if (myRole != DormRole.SPECTATOR) {
+            renderCustomHotbar(guiGraphics, player, screenW, screenH)
         }
 
-        val phaseLine = "${match.phase.displayName}" +
-                if (match.totalSurvivors > 0) " • Выживших: ${match.survivorsAlive}/${match.totalSurvivors}" else ""
-        guiGraphics.drawString(font, phaseLine, boxX, boxY + avatarSize + 10, HollowTheme.TEXT_SECONDARY, true)
-
-        // 2. НИЗ-ЛЕВО: [F] плашка подсказки
+        // 3. ПРОЕКЦИЯ 2-СТУПЕНЧАТЫХ ПЛАШЕК И ТОЧЕК НАД ОБЪЕКТАМИ
         val prompt = CorePromptService.currentPrompt()
+        val pwx = prompt?.worldX
+        val pwy = prompt?.worldY
+        val pwz = prompt?.worldZ
+
+        for (dot in CorePromptService.nearbyDots()) {
+            if (pwx != null && pwz != null &&
+                kotlin.math.abs(dot.worldX - pwx) < 0.3 &&
+                kotlin.math.abs(dot.worldZ - pwz) < 0.3
+            ) continue
+
+            HorrorFeedbackSystem.projectWorldPoint(dot.worldX, dot.worldY, dot.worldZ, screenW, screenH)?.let { (dx, dy, _) ->
+                if (dx in 12..(screenW - 12) && dy in 12..(screenH - 12)) {
+                    guiGraphics.fill(dx - 3, dy - 3, dx + 3, dy + 3, 0xBB0A0B10.toInt())
+                    guiGraphics.fill(dx - 2, dy - 2, dx + 2, dy + 2, 0xFFF4F4F5.toInt())
+                }
+            }
+        }
+
         if (prompt != null) {
             val label = "[${prompt.keyLabel}] ${prompt.subject}: ${prompt.action}"
-            val pw = (font.width(label) + 26).coerceAtLeast(170)
-            val ph = 26
-            val px = 12
-            val py = screenH - 58
+            val pw = (font.width(label) + 30).coerceIn(170, 290)
+            val ph = 28
 
-            guiGraphics.fill(px, py, px + pw, py + ph, 0xD80A0D0E.toInt())
-            drawBorder(guiGraphics, px, py, pw, ph, prompt.accentColor and 0xAAFFFFFF.toInt())
+            var px = 12
+            var py = screenH - 64
+            if (pwx != null && pwy != null && pwz != null) {
+                val projected = HorrorFeedbackSystem.projectWorldPoint(pwx, pwy, pwz, screenW, screenH)
+                if (projected != null) {
+                    px = (projected.first - pw / 2).coerceIn(12, screenW - pw - 12)
+                    py = (projected.second - ph - 8).coerceIn(12, screenH - ph - 40)
+                }
+            }
+
+            guiGraphics.fill(px, py, px + pw, py + ph, 0xD80A0D10.toInt())
+            guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.PROMPT_BG, px, py, 0f, 0f, pw, ph, pw, ph)
             guiGraphics.fill(px, py, px + 3, py + ph, prompt.accentColor)
-            guiGraphics.drawString(font, label, px + 11, py + 9, HollowTheme.TEXT_PRIMARY, true)
+            guiGraphics.drawString(font, label, px + 12, py + 10, HollowTheme.TEXT_PRIMARY, true)
         }
 
-        // 3. НИЗ-ПРАВО: Бликсы и сферы
+        // 4. НИЗ-ПРАВО: Всплывающий счётчик Бликсов
         val now = System.currentTimeMillis()
         BlixHudAnimator.cleanupExpired(now)
         val remainingMs = BlixHudAnimator.popupUntilMs - now
         if (remainingMs > 0L || BlixHudAnimator.orbs.isNotEmpty()) {
             val slideProgress = if (remainingMs < 350L) (remainingMs.coerceAtLeast(0L) / 350f) else 1f
-            val bx = screenW - 10 - (86 * slideProgress).toInt().coerceAtLeast(1)
-            val by = screenH - 40
-            val bw = 86
-            val bh = 30
+            val bw = 104
+            val bh = 32
+            val bx = screenW - 10 - (bw * slideProgress).toInt().coerceAtLeast(1)
+            val by = screenH - 42
 
             guiGraphics.fill(bx, by, bx + bw, by + bh, 0xE009090D.toInt())
             drawBorder(guiGraphics, bx, by, bw, bh, HollowTheme.ACCENT_GOLD)
 
             val pulse = if (BlixHudAnimator.orbs.isNotEmpty()) ((sin(now / 70.0) * 1.5).toInt()) else 0
-            val ix = bx + 8
+            val ix = bx + 10
             val iy = by + 7 + pulse / 2
-            guiGraphics.fill(ix + 4, iy, ix + 12, iy + 16, 0xFFFBBF24.toInt())
-            guiGraphics.fill(ix + 1, iy + 3, ix + 15, iy + 13, 0xFFF59E0B.toInt())
-            guiGraphics.fill(ix + 5, iy + 4, ix + 10, iy + 10, 0xFFFEF3C7.toInt())
+            guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.BLIX_ICON, ix, iy, 0f, 0f, 18, 18, 18, 18)
 
-            val countText = "$balance"
-            guiGraphics.drawString(font, countText, bx + 30, by + 6, HollowTheme.ACCENT_GOLD, true)
+            guiGraphics.drawString(font, "$balance", bx + 34, by + 6, HollowTheme.ACCENT_GOLD, true)
             if (BlixHudAnimator.lastDelta > 0) {
-                guiGraphics.drawString(font, "+${BlixHudAnimator.lastDelta} Бл.", bx + 30, by + 17, HollowTheme.ACCENT_EMERALD, false)
+                guiGraphics.drawString(font, "+${BlixHudAnimator.lastDelta} Бл.", bx + 34, by + 18, HollowTheme.ACCENT_EMERALD, false)
             }
 
-            val targetX = bx + 16f
-            val targetY = by + 15f
+            val targetX = bx + 19f
+            val targetY = by + 16f
             for (orb in BlixHudAnimator.orbs) {
                 if (now < orb.createdMs) continue
                 val t = ((now - orb.createdMs).toFloat() / orb.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -155,11 +226,24 @@ object DormHudOverlay {
                 val sy = screenH * orb.startYRatio
                 val ox = (sx + (targetX - sx) * eased).toInt()
                 val oy = (sy + (targetY - sy) * eased + sin(t * Math.PI) * orb.curveOffset).toInt()
-                val size = if (t > 0.75f) 3 else 5
-                guiGraphics.fill(ox - size / 2, oy - size / 2, ox + size / 2 + 1, oy + size / 2 + 1, 0xFFFDE047.toInt())
-                guiGraphics.fill(ox - 1, oy - 1, ox + 1, oy + 1, 0xFFFFFFFF.toInt())
+                guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.BLIX_ORB, ox - 5, oy - 5, 0f, 0f, 10, 10, 10, 10)
             }
         }
+
+        // 5. МИНИМАЛИСТИЧНЫЙ ПРИЦЕЛ
+        val cx = screenW / 2
+        val cy = screenH / 2
+        val crossColor = prompt?.accentColor ?: 0xCCFAFAFA.toInt()
+        guiGraphics.fill(cx - 1, cy - 1, cx + 1, cy + 1, crossColor)
+        if (prompt != null) {
+            // Активные угловые засечки при наведении на интерактивный объект
+            guiGraphics.fill(cx - 5, cy - 1, cx - 3, cy + 1, crossColor)
+            guiGraphics.fill(cx + 3, cy - 1, cx + 5, cy + 1, crossColor)
+        }
+        guiGraphics.blit(RenderPipelines.GUI_TEXTURED, Textures.CROSSHAIR, cx - 8, cy - 8, 0f, 0f, 16, 16, 16, 16)
+
+        // 6. КОМПАКТНЫЙ ЧАТ ПО ЦЕНТРУ НАД ХОТБАРОМ
+        ManiacChatManager.renderCompactOverlay(guiGraphics, screenW, screenH)
 
         val canvas = object : HudCanvas {
             override val screenW: Int = screenW
@@ -182,6 +266,58 @@ object DormHudOverlay {
         }
         for (widget in ManiacApi.hud().widgets()) {
             widget.render(canvas)
+        }
+
+        HorrorFeedbackSystem.renderHudOverlay(guiGraphics, screenW, screenH)
+    }
+
+    private fun renderCustomHotbar(
+        g: GuiGraphics,
+        player: net.minecraft.client.player.LocalPlayer,
+        screenW: Int,
+        screenH: Int
+    ) {
+        val mc = Minecraft.getInstance()
+        val font = mc.font
+        val isCreative = player.isCreative
+        val slotCount = if (isCreative) 9 else 5
+        val slotStep = 20
+        val barW = slotCount * slotStep + 12 // 112px для 5 слотов, 192px для 9 слотов — точно 1-в-1!
+        val barH = 26
+        val barX = (screenW - barW) / 2
+        val barY = screenH - barH - 6
+
+        val bgTex = if (isCreative) Textures.HOTBAR_CREATIVE_BG else Textures.HOTBAR_BG
+        g.blit(RenderPipelines.GUI_TEXTURED, bgTex, barX, barY, 0f, 0f, barW, barH, barW, barH)
+
+        val offhand = player.offhandItem
+        if (!offhand.isEmpty) {
+            val ox = barX - 30
+            val oy = barY
+            g.blit(RenderPipelines.GUI_TEXTURED, Textures.HOTBAR_OFFHAND, ox, oy, 0f, 0f, 26, 26, 26, 26)
+            g.renderItem(offhand, ox + 5, oy + 5)
+            g.renderItemDecorations(font, offhand, ox + 5, oy + 5)
+        }
+
+        val selected = player.inventory.selectedSlot.coerceIn(0, slotCount - 1)
+        for (i in 0 until slotCount) {
+            val sx = barX + 8 + i * slotStep
+            val sy = barY + 5
+            val stack = player.inventory.getItem(i)
+            if (!stack.isEmpty) {
+                g.renderItem(stack, sx, sy)
+                g.renderItemDecorations(font, stack, sx, sy)
+            }
+            if (i == selected) {
+                g.blit(RenderPipelines.GUI_TEXTURED, Textures.HOTBAR_SELECTED, barX + 4 + i * slotStep, barY + 1, 0f, 0f, 24, 24, 24, 24)
+            }
+        }
+
+        val held = player.inventory.getItem(selected)
+        if (!held.isEmpty) {
+            val name = held.hoverName.string
+            val tw = font.width(name)
+            g.drawString(font, name, (screenW - tw) / 2, barY - 13, HollowTheme.TEXT_PRIMARY, true)
         }
     }
 

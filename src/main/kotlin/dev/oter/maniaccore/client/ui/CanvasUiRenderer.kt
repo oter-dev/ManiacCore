@@ -9,6 +9,8 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.Font
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.inventory.InventoryScreen
+import net.minecraft.client.renderer.RenderPipelines
+import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.entity.Pose
 import org.joml.Quaternionf
 import org.joml.Vector3f
@@ -24,6 +26,12 @@ class CanvasUiRenderer : UiCanvas {
         val onDrag: (Float) -> Unit,
         val onZoom: (Float) -> Unit
     )
+
+    companion object {
+        private val TEX_BTN_NORMAL = ResourceLocation.fromNamespaceAndPath("maniaccore", "textures/gui/buttons/btn_normal.png")
+        private val TEX_BTN_HOVER = ResourceLocation.fromNamespaceAndPath("maniaccore", "textures/gui/buttons/btn_hover.png")
+        private val TEX_BTN_DANGER = ResourceLocation.fromNamespaceAndPath("maniaccore", "textures/gui/buttons/btn_danger.png")
+    }
 
     private lateinit var g: GuiGraphics
     private lateinit var font: Font

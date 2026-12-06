@@ -22,6 +22,7 @@ tasks.withType(org.jetbrains.kotlin.gradle.tasks.KotlinCompile).configureEach {
     compilerOptions.jvmTarget = JvmTarget.JVM_21
 }
 
+// Важно: оставляем lobby {} и gameplay {} пустыми — Gradle сам берет src/lobby и src/gameplay без дублирования!
 sourceSets {
     main {
         resources { srcDir 'src/generated/resources' }
@@ -126,6 +127,81 @@ var generateModMetadata = tasks.register('generateModMetadata', ProcessResources
 }
 sourceSets.main.resources.srcDir generateModMetadata
 neoForge.ideSyncTask generateModMetadata
+
+// Создаёт 1x1 PNG-заглушки только для ещё не нарисованных файлов (твои картинки не трогает!)
+tasks.register('generateTexturePlaceholders') {
+    def projDir = layout.projectDirectory.asFile
+    doLast {
+        byte[] tinyPng = [
+                0x89.byteValue(), 0x50.byteValue(), 0x4E.byteValue(), 0x47.byteValue(), 0x0D.byteValue(), 0x0A.byteValue(), 0x1A.byteValue(), 0x0A.byteValue(),
+                0x00.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x0D.byteValue(), 0x49.byteValue(), 0x48.byteValue(), 0x44.byteValue(), 0x52.byteValue(),
+                0x00.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x01.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x01.byteValue(),
+                0x08.byteValue(), 0x06.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x1F.byteValue(), 0x15.byteValue(), 0xC4.byteValue(),
+                0x89.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x0A.byteValue(), 0x49.byteValue(), 0x44.byteValue(), 0x41.byteValue(),
+                0x54.byteValue(), 0x78.byteValue(), 0x9C.byteValue(), 0x63.byteValue(), 0x60.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x00.byteValue(),
+                0x02.byteValue(), 0x00.byteValue(), 0x01.byteValue(), 0xE2.byteValue(), 0x21.byteValue(), 0xBC.byteValue(), 0x33.byteValue(), 0x00.byteValue(),
+                0x00.byteValue(), 0x00.byteValue(), 0x00.byteValue(), 0x49.byteValue(), 0x45.byteValue(), 0x4E.byteValue(), 0x44.byteValue(), 0xAE.byteValue(),
+                0x42.byteValue(), 0x60.byteValue(), 0x82.byteValue()
+        ] as byte[]
+
+        def texturePaths = [
+                "src/main/resources/assets/maniaccore/textures/gui/hud/frame_avatar.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/bar_hp_bg.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/bar_hp_fill.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/bar_stamina_bg.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/bar_stamina_fill.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/prompt_bg.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/blix_icon.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/blix_orb.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/vent_overlay.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/bg_dorm_night.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/logo_emblem.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/btn_play_normal.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/btn_play_hover.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/btn_icon_normal.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/btn_icon_hover.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/icon_settings.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/icon_exit.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/vignette_scanlines.png",
+                "src/lobby/resources/assets/maniaclobby/textures/item/dead_compass.png",
+                "src/gameplay/resources/assets/maniacgameplay/textures/block/vent.png",
+                "src/gameplay/resources/assets/maniacgameplay/textures/item/canister.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/hotbar_bg.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/hotbar_creative_bg.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/hotbar_selected.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/hotbar_offhand.png",
+                "src/main/resources/assets/maniaccore/textures/gui/inventory/inventory_bg.png",
+                "src/main/resources/assets/maniaccore/textures/gui/inventory/slot_bg.png",
+                "src/gameplay/resources/assets/maniacgameplay/textures/item/student_id.png",
+                "src/gameplay/resources/assets/maniacgameplay/textures/gui/student_id_open.png",
+                "src/gameplay/resources/assets/maniacgameplay/textures/gui/student_id_cover.png",
+                "src/main/resources/assets/maniaccore/textures/gui/chat/icon_role_maniac.png",
+                "src/main/resources/assets/maniaccore/textures/gui/chat/icon_role_survivor.png",
+                "src/main/resources/assets/maniaccore/textures/gui/chat/icon_role_spectator.png",
+                "src/main/resources/assets/maniaccore/textures/gui/chat/icon_role_lobby.png",
+                "src/main/resources/assets/maniaccore/textures/gui/chat/chat_header.png",
+                "src/main/resources/assets/maniaccore/textures/gui/chat/chat_footer.png",
+                "src/main/resources/assets/maniaccore/textures/gui/hud/crosshair.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/pause_panel_bg.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/pause_emblem.png",
+                "src/main/resources/assets/maniaccore/textures/gui/menu/pause_art.png",
+                "src/main/resources/assets/maniaccore/textures/gui/buttons/btn_pause_normal.png",
+                "src/main/resources/assets/maniaccore/textures/gui/buttons/btn_pause_hover.png",
+        ]
+
+        texturePaths.each { rel ->
+            def file = new File(projDir, rel)
+            if (!file.exists()) {
+                file.parentFile.mkdirs()
+                file.bytes = tinyPng
+            }
+        }
+    }
+}
+
+tasks.named('compileKotlin').configure {
+    dependsOn 'generateTexturePlaceholders'
+}
 
 var lobbyJar = tasks.register('lobbyJar', Jar) {
     archiveBaseName.set('maniaclobby')

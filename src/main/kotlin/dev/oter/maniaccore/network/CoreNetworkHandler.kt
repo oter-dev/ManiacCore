@@ -7,6 +7,7 @@ import dev.oter.maniaccore.Maniaccore
 import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.game.DormPlayerInfo
 import dev.oter.maniaccore.api.game.DormRole
+import dev.oter.maniaccore.api.game.InjuryState
 import dev.oter.maniaccore.api.game.MatchPhase
 import dev.oter.maniaccore.api.game.MatchStateSnapshot
 import dev.oter.maniaccore.api.network.AddonNetworkBus
@@ -28,7 +29,6 @@ import net.neoforged.neoforge.network.handling.IPayloadContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
-import net.neoforged.neoforge.client.network.event.RegisterClientPayloadHandlersEvent
 
 object CoreNetworkHandler : AddonNetworkBus {
     private const val CHANNEL_VERSION = "1"
@@ -179,6 +179,9 @@ object CoreNetworkHandler : AddonNetworkBus {
                     addProperty("role", info.role.name)
                     addProperty("alive", info.alive)
                     addProperty("tasksDone", info.tasksDone)
+                    addProperty("injury", info.injury.name)
+                    addProperty("bleedoutSeconds", info.bleedoutSeconds)
+                    addProperty("adrenalineUsed", info.adrenalineUsed)
                 })
             }
             add("players", playersObj)
@@ -203,7 +206,10 @@ object CoreNetworkHandler : AddonNetworkBus {
                         name = p.get("name")?.asString ?: "Player",
                         role = runCatching { DormRole.valueOf(p.get("role").asString) }.getOrDefault(DormRole.NONE),
                         alive = p.get("alive")?.asBoolean ?: true,
-                        tasksDone = p.get("tasksDone")?.asInt ?: 0
+                        tasksDone = p.get("tasksDone")?.asInt ?: 0,
+                        injury = runCatching { InjuryState.valueOf(p.get("injury").asString) }.getOrDefault(InjuryState.HEALTHY),
+                        bleedoutSeconds = p.get("bleedoutSeconds")?.asInt ?: 0,
+                        adrenalineUsed = p.get("adrenalineUsed")?.asBoolean ?: false
                     )
                 }
             }

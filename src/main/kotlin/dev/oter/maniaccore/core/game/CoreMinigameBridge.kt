@@ -91,4 +91,9 @@ class CoreMinigameBridge : MinigameBridgeService {
     fun applyClientSyncedState(snapshot: MatchStateSnapshot) {
         state.value = snapshot
     }
+
+    fun applyAndSync(next: MatchStateSnapshot) {
+        state.value = next
+        CoreNetworkHandler.syncMatchStateToAll(next)
+    }
 }

@@ -2,6 +2,7 @@ package dev.oter.maniaccore.core.command
 
 import com.mojang.brigadier.arguments.IntegerArgumentType
 import com.mojang.brigadier.arguments.StringArgumentType
+import dev.oter.maniaccore.Maniaccore
 import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.game.DormRole
 import dev.oter.maniaccore.api.game.MatchPhase
@@ -33,6 +34,16 @@ object ManiacCommands {
                 .then(
                     Commands.literal("test")
                         .requires { it.hasPermission(2) }
+                        .then(
+                            Commands.literal("skillcheck")
+                                .executes { ctx ->
+                                    val p = ctx.source.playerOrException
+                                    ManiacApi.network().sendToPlayer(p.uuid, Maniaccore.MOD_ID, "start_skillcheck", com.google.gson.JsonObject().apply {
+                                        addProperty("title", "ПОЧИНКА ЩИТКА")
+                                    })
+                                    1
+                                }
+                        )
                         .then(
                             Commands.literal("spawn")
                                 .then(

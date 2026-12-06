@@ -3,8 +3,11 @@ package dev.oter.maniacgameplay
 import com.mojang.brigadier.arguments.StringArgumentType
 import com.mojang.serialization.Codec
 import dev.oter.maniaccore.api.ManiacApi
+import dev.oter.maniaccore.api.game.DormRole
+import dev.oter.maniaccore.core.interact.CoreManualPickupHandler
 import dev.oter.maniacgameplay.client.VentClientSystem
 import dev.oter.maniacgameplay.item.CanisterItem
+import dev.oter.maniacgameplay.item.StudentIdItem
 import dev.oter.maniacgameplay.vent.VentBlock
 import dev.oter.maniacgameplay.vent.VentNetworkManager
 import net.minecraft.commands.Commands
@@ -13,6 +16,7 @@ import net.minecraft.core.registries.Registries
 import net.minecraft.network.chat.Component
 import net.minecraft.network.codec.ByteBufCodecs
 import net.minecraft.resources.ResourceLocation
+import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundEvent
 import net.minecraft.world.item.BlockItem
 import net.minecraft.world.item.Item
@@ -26,6 +30,8 @@ import net.neoforged.fml.common.Mod
 import net.neoforged.fml.loading.FMLEnvironment
 import net.neoforged.neoforge.common.NeoForge
 import net.neoforged.neoforge.event.RegisterCommandsEvent
+import net.neoforged.neoforge.event.entity.living.LivingDeathEvent
+import net.neoforged.neoforge.event.entity.living.LivingIncomingDamageEvent
 import net.neoforged.neoforge.event.entity.player.ItemTooltipEvent
 import net.neoforged.neoforge.event.server.ServerStartingEvent
 import net.neoforged.neoforge.event.tick.ServerTickEvent
@@ -57,9 +63,20 @@ class ManiacGameplay(modEventBus: IEventBus) {
             Item.Properties().stacksTo(1)
         )
 
+        val STUDENT_ID: DeferredItem<StudentIdItem> = ITEMS.registerItem(
+            "student_id",
+            ::StudentIdItem,
+            Item.Properties().stacksTo(1)
+        )
+
         val CANISTER_FLUID: DeferredHolder<DataComponentType<*>, DataComponentType<Int>> =
             DATA_COMPONENTS.registerComponentType("canister_fluid") { builder ->
                 builder.persistent(Codec.INT).networkSynchronized(ByteBufCodecs.VAR_INT)
+            }
+
+        val STUDENT_ID_DATA: DeferredHolder<DataComponentType<*>, DataComponentType<String>> =
+            DATA_COMPONENTS.registerComponentType("student_id_data") { builder ->
+                builder.persistent(Codec.STRING).networkSynchronized(ByteBufCodecs.STRING_UTF8)
             }
 
         val SOUND_VENT_ENTER: DeferredHolder<SoundEvent, SoundEvent> = registerSound("vent_enter")
@@ -82,6 +99,8 @@ class ManiacGameplay(modEventBus: IEventBus) {
 
         NeoForge.EVENT_BUS.addListener(::onServerStarting)
         NeoForge.EVENT_BUS.addListener(::onServerTick)
+        NeoForge.EVENT_BUS.addListener(::onIncomingDamage)
+        NeoForge.EVENT_BUS.addListener(::onPlayerDeath)
         NeoForge.EVENT_BUS.addListener(::onTooltip)
         NeoForge.EVENT_BUS.addListener(::onRegisterCommands)
 
@@ -98,6 +117,31 @@ class ManiacGameplay(modEventBus: IEventBus) {
         VentNetworkManager.tickServerSessions()
     }
 
+    private fun onIncomingDamage(event: LivingIncomingDamageEvent) {
+        val sp = event.entity as? ServerPlayer ?: return
+        if (VentNetworkManager.isInVent(sp.uuid)) {
+            event.setCanceled(true)
+        }
+    }
+
+    private fun onPlayerDeath(event: LivingDeathEvent) {
+        val victim = event.entity as? ServerPlayer ?: return
+        val role = ManiacApi.game().matchState.value.players[victim.uuid]?.role
+        val killer = event.source.entity as? ServerPlayer
+        val killerRole = killer?.let { ManiacApi.game().matchState.value.players[it.uuid]?.role }
+
+        if (role == DormRole.SURVIVOR || killerRole == DormRole.MANIAC) {
+            val ticket = StudentIdItem.createForPlayer(victim, status = "ВЫБЫЛ")
+            CoreManualPickupHandler.spawnManualStack(victim.level(), victim.x, victim.y, victim.z, ticket)
+
+            if (killer != null && killer.uuid != victim.uuid) {
+                val reward = ManiacApi.config().config.value.blixKillReward
+                ManiacApi.economy().grant(killer.uuid, reward, "maniac_kill")
+            }
+            ManiacApi.game().setPlayerRole(victim.uuid, victim.name.string, DormRole.SPECTATOR, alive = false)
+        }
+    }
+
     private fun onTooltip(event: ItemTooltipEvent) {
         val stack = event.itemStack
         if (stack.`is`(CANISTER.get())) {
@@ -106,13 +150,33 @@ class ManiacGameplay(modEventBus: IEventBus) {
             event.toolTip.add(Component.literal("§8ПКМ по воде/жидкости набирает +250 мл"))
         } else if (stack.`is`(VENT_ITEM.get())) {
             event.toolTip.add(Component.literal("§cТолько для Маньяка: §7ПКМ / [F] вход в сеть вентиляции"))
+        } else if (stack.`is`(STUDENT_ID.get())) {
+            val data = StudentIdItem.readData(stack)
+            event.toolTip.add(Component.literal("§7Владелец: §f${data.nickname} §8(${data.ticketNumber})"))
+            event.toolTip.add(Component.literal("§eПКМ §7— осмотреть студенческий билет"))
         }
     }
 
-    // Команда админа для настройки корпуса/этажа/комнаты вентиляции, на которую смотришь
     private fun onRegisterCommands(event: RegisterCommandsEvent) {
         event.dispatcher.register(
             Commands.literal("maniac")
+                .then(
+                    Commands.literal("test")
+                        .requires { it.hasPermission(2) }
+                        .then(
+                            Commands.literal("spawn")
+                                .then(
+                                    Commands.literal("student_id")
+                                        .executes { ctx ->
+                                            val p = ctx.source.playerOrException
+                                            val ticket = StudentIdItem.createForPlayer(p, "ВЫБЫЛ")
+                                            CoreManualPickupHandler.spawnManualStack(p.level(), p.x, p.y, p.z, ticket)
+                                            ctx.source.sendSuccess({ Component.literal("§aСтуденческий билет положен на пол в ногах!") }, false)
+                                            1
+                                        }
+                                )
+                        )
+                )
                 .then(
                     Commands.literal("vent")
                         .requires { it.hasPermission(2) }

@@ -1,6 +1,7 @@
 package dev.oter.maniacgameplay.client
 
 import com.google.gson.JsonObject
+import dev.oter.maniaccore.Maniaccore
 import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.game.DormRole
 import dev.oter.maniaccore.api.interact.PromptInfo
@@ -17,6 +18,7 @@ import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
 import net.minecraft.client.gui.screens.Screen
 import net.minecraft.client.input.MouseButtonEvent
+import net.minecraft.client.renderer.RenderPipelines
 import net.minecraft.network.chat.Component
 import net.minecraft.resources.ResourceLocation
 import net.minecraft.world.phys.BlockHitResult
@@ -30,6 +32,7 @@ import java.util.UUID
 
 object VentClientSystem : VentStateService {
     private val VENT_LAYER_ID = ResourceLocation.fromNamespaceAndPath(ManiacGameplay.MOD_ID, "vent_overlay")
+    private val VENT_OVERLAY_TEX = ResourceLocation.fromNamespaceAndPath(Maniaccore.MOD_ID, "textures/gui/hud/vent_overlay.png")
 
     var allVents: List<VentNode> = emptyList()
         private set
@@ -43,6 +46,11 @@ object VentClientSystem : VentStateService {
     private var peekPitchOffset: Float = 0f
     private var wasTabDown = false
     private var wasSpaceDown = false
+
+    private var transitionMode: String = "NONE" // NONE, ENTER, EXIT
+    private var transitionStartMs: Long = 0L
+    private var transitionDurationMs: Long = 0L
+    private var openMenuAfterTransition: Boolean = false
 
     fun init(modEventBus: IEventBus) {
         ManiacApi.services.register<VentStateService>(this)
@@ -96,16 +104,17 @@ object VentClientSystem : VentStateService {
             currentVent = allVents.firstOrNull { it.id == vid }
             val openMenu = payload.get("openMenu")?.asBoolean ?: false
 
-            if (inVent && currentVent != null) {
-                baseYaw = currentVent!!.facing.toYRot()
-                peekYawOffset = 0f
-                peekPitchOffset = 0f
-                if (openMenu) {
-                    Minecraft.getInstance().execute {
-                        Minecraft.getInstance().setScreen(VentMenuScreen())
-                    }
-                }
+            val tr = payload.get("transition")?.asString ?: "NONE"
+            val trMs = payload.get("transitionMs")?.asInt ?: 0
+            if (tr != "NONE" && trMs > 0) {
+                transitionMode = tr
+                transitionStartMs = System.currentTimeMillis()
+                transitionDurationMs = trMs.toLong()
+                openMenuAfterTransition = openMenu
+            } else if (inVent && openMenu) {
+                Minecraft.getInstance().execute { Minecraft.getInstance().setScreen(VentMenuScreen()) }
             } else if (!inVent) {
+                transitionMode = "NONE"
                 Minecraft.getInstance().execute {
                     val mc = Minecraft.getInstance()
                     if (mc.screen is VentMenuScreen) mc.setScreen(null)
@@ -132,12 +141,43 @@ object VentClientSystem : VentStateService {
     private fun onClientTick(event: ClientTickEvent.Post) {
         val mc = Minecraft.getInstance()
         val player = mc.player ?: return
-        if (!inVent) return
+
+        if (transitionMode != "NONE") {
+            val now = System.currentTimeMillis()
+            if (now >= transitionStartMs + transitionDurationMs) {
+                val finished = transitionMode
+                transitionMode = "NONE"
+                if (finished == "ENTER" && openMenuAfterTransition) {
+                    openMenuAfterTransition = false
+                    mc.setScreen(VentMenuScreen())
+                }
+            }
+            return // Во время чёрного перехода блокируем действия!
+        }
+
+        if (!inVent) {
+            if (player.noPhysics && !player.isSpectator) {
+                player.noPhysics = false
+            }
+            return
+        }
+
+        // Отключаем коллизию на клиенте и фиксируем камеру в центре решётки (0 тряски!)
+        player.noPhysics = true
+        player.setDeltaMovement(0.0, 0.0, 0.0)
+        currentVent?.let { node ->
+            val targetX = node.x + 0.5 + node.facing.stepX * 0.52
+            val targetY = node.y + 0.5 - player.eyeHeight
+            val targetZ = node.z + 0.5 + node.facing.stepZ * 0.52
+            player.setPos(targetX, targetY, targetZ)
+            player.xo = targetX
+            player.yo = targetY
+            player.zo = targetZ
+        }
 
         while (mc.options.keyInventory.consumeClick()) {}
 
         if (mc.screen == null) {
-            player.setDeltaMovement(0.0, 0.0, 0.0)
             val cfg = ManiacApi.config().config.value
             val maxYaw = cfg.ventPeekMaxYaw
             val maxPitch = cfg.ventPeekMaxPitch
@@ -147,14 +187,12 @@ object VentClientSystem : VentStateService {
             if (mc.options.keyUp.isDown) peekPitchOffset = (peekPitchOffset - 1.2f).coerceIn(-maxPitch, maxPitch)
             if (mc.options.keyDown.isDown) peekPitchOffset = (peekPitchOffset + 1.2f).coerceIn(-maxPitch, maxPitch)
 
-            // Меню вентиляций открывается по клавише TAB (список игроков)
             val tabDown = mc.options.keyPlayerList.isDown
             if (tabDown && !wasTabDown) {
                 mc.setScreen(VentMenuScreen())
             }
             wasTabDown = tabDown
 
-            // Вылезти наружу по нажатию на ПРОБЕЛ (прыжок)
             val spaceDown = mc.options.keyJump.isDown
             if (spaceDown && !wasSpaceDown) {
                 requestExit()
@@ -164,7 +202,7 @@ object VentClientSystem : VentStateService {
     }
 
     private fun onCameraAngles(event: ViewportEvent.ComputeCameraAngles) {
-        if (!inVent) return
+        if (!inVent || transitionMode != "NONE") return
         event.yaw = baseYaw + peekYawOffset
         event.pitch = peekPitchOffset
         event.roll = 0f
@@ -181,19 +219,24 @@ object VentClientSystem : VentStateService {
         val sh = mc.window.guiScaledHeight
         val font = mc.font
 
-        guiGraphics.fill(0, 0, sw, 26, 0xEC040406.toInt())
-        guiGraphics.fill(0, sh - 36, sw, sh, 0xEC040406.toInt())
-        guiGraphics.fill(0, 0, 38, sh, 0xDD040406.toInt())
-        guiGraphics.fill(sw - 38, 0, sw, sh, 0xDD040406.toInt())
+        if (transitionMode != "NONE") {
+            val now = System.currentTimeMillis()
+            val p = ((now - transitionStartMs).toFloat() / transitionDurationMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+            val label = if (transitionMode == "ENTER") "ЗАЛЕЗАЕМ В ВЕНТИЛЯЦИЮ..." else "ВЫЛЕЗАЕМ НАРУЖУ..."
+            guiGraphics.fill(0, 0, sw, sh, 0xFF000000.toInt())
+            guiGraphics.drawCenteredString(font, label, sw / 2, sh / 2 - 12, HollowTheme.TEXT_PRIMARY)
 
-        val barCount = 5
-        val step = sh / (barCount + 1)
-        for (i in 1..barCount) {
-            val by = i * step
-            guiGraphics.fill(0, by - 5, sw, by + 5, 0x99111116.toInt())
-            guiGraphics.fill(0, by - 6, sw, by - 5, 0xCC2C2C36.toInt())
-            guiGraphics.fill(0, by + 5, sw, by + 6, 0xCC060608.toInt())
+            // Полоска прогресса залезания / вылезания
+            val bw = 180
+            val bx = (sw - bw) / 2
+            val by = sh / 2 + 6
+            guiGraphics.fill(bx, by, bx + bw, by + 6, 0xFF1A1A22.toInt())
+            guiGraphics.fill(bx + 1, by + 1, bx + 1 + ((bw - 2) * p).toInt(), by + 5, HollowTheme.ACCENT_CRIMSON)
+            return
         }
+
+        // Рендерим текстуру решётки vent_overlay.png на весь экран
+        guiGraphics.blit(RenderPipelines.GUI_TEXTURED, VENT_OVERLAY_TEX, 0, 0, 0f, 0f, sw, sh, sw, sh)
 
         val cur = currentVent
         if (cur != null && mc.screen == null) {
@@ -202,9 +245,7 @@ object VentClientSystem : VentStateService {
             val tx = (sw - tw) / 2
             guiGraphics.fill(tx, 6, tx + tw, 22, 0xDD09090D.toInt())
             guiGraphics.drawString(font, title, tx + 10, 10, HollowTheme.ACCENT_CRIMSON, true)
-        }
 
-        if (mc.screen == null) {
             val leftText = "← [TAB] Меню вентиляций"
             val lw = font.width(leftText) + 20
             guiGraphics.fill(12, sh - 30, 12 + lw, sh - 8, 0xEE121218.toInt())

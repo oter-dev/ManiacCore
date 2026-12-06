@@ -16,7 +16,6 @@ import net.minecraft.core.Direction
 import net.minecraft.network.chat.Component
 import net.minecraft.server.level.ServerPlayer
 import net.minecraft.sounds.SoundSource
-import net.minecraft.world.level.storage.LevelResource
 import net.minecraft.world.phys.Vec3
 import java.nio.file.Files
 import java.nio.file.Path
@@ -40,6 +39,7 @@ object VentNetworkManager {
     private val gson = GsonBuilder().setPrettyPrinting().create()
     private val vents = ConcurrentHashMap<String, VentNode>()
     private val activeSessions = ConcurrentHashMap<UUID, String>()
+    private val pendingExits = ConcurrentHashMap<UUID, Long>() // playerId -> exitTimestampMs
 
     @Volatile
     private var filePath: Path? = null
@@ -49,6 +49,7 @@ object VentNetworkManager {
         filePath = file
         vents.clear()
         activeSessions.clear()
+        pendingExits.clear()
         if (Files.exists(file)) {
             runCatching {
                 val arr = JsonParser.parseString(Files.readString(file)).asJsonArray
@@ -113,36 +114,56 @@ object VentNetworkManager {
         return cfg.ventAdminCanUse && player.hasPermissions(2) && role != DormRole.SPECTATOR
     }
 
+    fun isInVent(playerId: UUID): Boolean = activeSessions.containsKey(playerId)
+
     fun enterVent(player: ServerPlayer, pos: BlockPos) {
         if (!canUseVent(player)) {
             player.displayClientMessage(Component.literal("§cВентиляцией может пользоваться только Маньяк!"), true)
             return
         }
         val node = findByPos(pos) ?: registerPlacedVent(pos, Direction.NORTH)
+        pendingExits.remove(player.uuid)
         activeSessions[player.uuid] = node.id
 
         player.isInvisible = true
         player.isNoGravity = true
+        player.noPhysics = true
         anchorPlayerInsideVent(player, node)
 
         player.level().playSound(null, pos, ManiacGameplay.SOUND_VENT_ENTER.get(), SoundSource.BLOCKS, 1.0f, 1.0f)
-        sendVentStateToPlayer(player, inVent = true, current = node, openMenu = true)
+        sendVentStateToPlayer(player, inVent = true, current = node, openMenu = true, transition = "ENTER", transitionMs = 3000)
     }
 
     fun travelToVent(player: ServerPlayer, ventId: String) {
         if (!activeSessions.containsKey(player.uuid)) return
         val node = vents[ventId] ?: return
         activeSessions[player.uuid] = node.id
+        player.noPhysics = true
         anchorPlayerInsideVent(player, node)
         player.level().playSound(null, node.blockPos(), ManiacGameplay.SOUND_VENT_CRAWL.get(), SoundSource.BLOCKS, 1.0f, 1.0f)
         sendVentStateToPlayer(player, inVent = true, current = node, openMenu = false)
     }
 
+    fun requestDelayedExit(player: ServerPlayer) {
+        if (!activeSessions.containsKey(player.uuid)) return
+        if (pendingExits.containsKey(player.uuid)) return
+        val ventId = activeSessions[player.uuid]
+        val node = ventId?.let { vents[it] }
+
+        pendingExits[player.uuid] = System.currentTimeMillis() + 2000L
+        if (node != null) {
+            player.level().playSound(null, node.blockPos(), ManiacGameplay.SOUND_VENT_EXIT.get(), SoundSource.BLOCKS, 1.0f, 1.0f)
+        }
+        sendVentStateToPlayer(player, inVent = true, current = node, openMenu = false, transition = "EXIT", transitionMs = 2000)
+    }
+
     fun exitVent(player: ServerPlayer) {
+        pendingExits.remove(player.uuid)
         val ventId = activeSessions.remove(player.uuid) ?: return
         val node = vents[ventId]
         player.isInvisible = false
         player.isNoGravity = false
+        player.noPhysics = false
 
         if (node != null) {
             val outX = node.x + 0.5 + node.facing.stepX * 1.15
@@ -156,17 +177,25 @@ object VentNetworkManager {
 
     fun tickServerSessions() {
         val server = CoreNetworkHandler.currentServer ?: return
+        val now = System.currentTimeMillis()
+        for ((uuid, exitAt) in pendingExits.toMap()) {
+            if (now >= exitAt) {
+                pendingExits.remove(uuid)
+                server.playerList.getPlayer(uuid)?.let { exitVent(it) }
+            }
+        }
+
         for ((uuid, ventId) in activeSessions) {
             val player = server.playerList.getPlayer(uuid) ?: continue
             val node = vents[ventId] ?: continue
             player.fallDistance = 0.0
+            player.noPhysics = true
+            player.isNoGravity = true
             player.setDeltaMovement(Vec3.ZERO)
-            val dx = player.x - (node.x + 0.5)
-            val dy = player.y - (node.y + 0.05)
-            val dz = player.z - (node.z + 0.5)
-            if (dx * dx + dy * dy + dz * dz > 0.25) {
-                anchorPlayerInsideVent(player, node)
-            }
+            val targetX = node.x + 0.5 + node.facing.stepX * 0.52
+            val targetY = node.y + 0.5 - player.eyeHeight
+            val targetZ = node.z + 0.5 + node.facing.stepZ * 0.52
+            player.setPos(targetX, targetY, targetZ)
         }
     }
 
@@ -179,6 +208,7 @@ object VentNetworkManager {
 
         ManiacApi.events.subscribe<PlayerLeftServerEvent>(ownerId = ManiacGameplay.MOD_ID) { event ->
             activeSessions.remove(event.playerId)
+            pendingExits.remove(event.playerId)
         }
 
         net.onServer(ManiacGameplay.MOD_ID, "vent_enter_pos") { ctx, payload ->
@@ -197,7 +227,7 @@ object VentNetworkManager {
 
         net.onServer(ManiacGameplay.MOD_ID, "vent_exit") { ctx, _ ->
             val sp = CoreNetworkHandler.currentServer?.playerList?.getPlayer(ctx.senderUuid ?: return@onServer) ?: return@onServer
-            exitVent(sp)
+            requestDelayedExit(sp)
         }
 
         net.onServer(ManiacGameplay.MOD_ID, "vent_edit") { ctx, payload ->
@@ -213,11 +243,14 @@ object VentNetworkManager {
     }
 
     private fun anchorPlayerInsideVent(player: ServerPlayer, node: VentNode) {
+        val targetX = node.x + 0.5 + node.facing.stepX * 0.52
+        val targetY = node.y + 0.5 - player.eyeHeight
+        val targetZ = node.z + 0.5 + node.facing.stepZ * 0.52
         player.teleportTo(
             player.level(),
-            node.x + 0.5,
-            node.y + 0.05,
-            node.z + 0.5,
+            targetX,
+            targetY,
+            targetZ,
             emptySet(),
             node.facing.toYRot(),
             0f,
@@ -225,10 +258,19 @@ object VentNetworkManager {
         )
     }
 
-    private fun sendVentStateToPlayer(player: ServerPlayer, inVent: Boolean, current: VentNode?, openMenu: Boolean) {
+    private fun sendVentStateToPlayer(
+        player: ServerPlayer,
+        inVent: Boolean,
+        current: VentNode?,
+        openMenu: Boolean,
+        transition: String = "NONE",
+        transitionMs: Int = 0
+    ) {
         val obj = buildVentsListJson().apply {
             addProperty("inVent", inVent)
             addProperty("openMenu", openMenu)
+            addProperty("transition", transition)
+            addProperty("transitionMs", transitionMs)
             if (current != null) addProperty("currentVentId", current.id)
         }
         ManiacApi.network().sendToPlayer(player.uuid, ManiacGameplay.MOD_ID, "vent_state", obj)

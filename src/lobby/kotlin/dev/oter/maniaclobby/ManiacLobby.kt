@@ -124,11 +124,17 @@ class ManiacLobby(modEventBus: IEventBus) {
         } else {
             removeSpectatorTeam(server, player)
             player.removeEffect(MobEffects.INVISIBILITY)
-            player.abilities.mayfly = false
-            player.abilities.flying = false
-            player.abilities.invulnerable = false
-            player.onUpdateAbilities()
-            player.setGameMode(GameType.ADVENTURE)
+            if (!player.isCreative) {
+                player.abilities.mayfly = false
+                player.abilities.flying = false
+                player.abilities.invulnerable = false
+                player.onUpdateAbilities()
+                // Переводим в Adventure только во время активного матча и только если у игрока нет OP/Креатива
+                val phase = ManiacApi.game().matchState.value.phase
+                if (phase != MatchPhase.LOBBY && !player.hasPermissions(2)) {
+                    player.setGameMode(GameType.ADVENTURE)
+                }
+            }
         }
     }
 

@@ -1,5 +1,7 @@
 package dev.oter.maniaccore.core.economy
 
+import com.google.gson.JsonObject
+import dev.oter.maniaccore.Maniaccore
 import dev.oter.maniaccore.api.ManiacApi
 import dev.oter.maniaccore.api.economy.EconomyResult
 import dev.oter.maniaccore.api.economy.EconomyService
@@ -9,6 +11,10 @@ import dev.oter.maniaccore.api.state.ReactiveState
 import dev.oter.maniaccore.core.profile.CoreProfileService
 import dev.oter.maniaccore.core.storage.JsonProfileStorage
 import dev.oter.maniaccore.network.CoreNetworkHandler
+import net.minecraft.core.registries.BuiltInRegistries
+import net.minecraft.resources.ResourceLocation
+import net.minecraft.sounds.SoundEvents
+import net.minecraft.sounds.SoundSource
 import java.util.UUID
 
 class CoreEconomyService(
@@ -41,6 +47,24 @@ class CoreEconomyService(
         storage.markDirty(playerId)
         CoreNetworkHandler.syncProfileToPlayer(playerId, profile)
         ManiacApi.events.post(BlixBalanceChangedEvent(playerId, old, next, reason))
+
+        // Спавним визуальные орбы Бликсов в 3D-мире, чтобы ВСЕ игроки видели получение Бликсов!
+        val server = CoreNetworkHandler.currentServer
+        val receiver = server?.playerList?.getPlayer(playerId)
+        if (receiver != null) {
+            ManiacApi.network().sendToAll(Maniaccore.MOD_ID, "blix_world_orbs", JsonObject().apply {
+                addProperty("targetUuid", playerId.toString())
+                addProperty("x", receiver.x)
+                addProperty("y", receiver.y + 1.0)
+                addProperty("z", receiver.z)
+                addProperty("amount", amount)
+            })
+            val absorbSound = BuiltInRegistries.SOUND_EVENT
+                .getOptional(ResourceLocation.fromNamespaceAndPath("maniacgameplay", "blix_absorb"))
+                .orElse(SoundEvents.EXPERIENCE_ORB_PICKUP)
+            receiver.level().playSound(null, receiver.x, receiver.y, receiver.z, absorbSound, SoundSource.PLAYERS, 0.85f, 1.15f)
+        }
+
         return EconomyResult(true, next, "+$amount Бл.")
     }
 
