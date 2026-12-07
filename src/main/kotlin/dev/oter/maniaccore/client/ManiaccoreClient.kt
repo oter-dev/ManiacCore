@@ -64,6 +64,13 @@ class ManiaccoreClient(modEventBus: IEventBus, modContainer: ModContainer) {
     }
 
     private fun onScreenOpening(event: ScreenEvent.Opening) {
+        // Перехватываем ванильное главное меню и открываем наш веб-интерфейс / браузер
+        if (event.newScreen is net.minecraft.client.gui.screens.TitleScreen) {
+            // Если браузер еще не открыт или аддон запущен, можно дополнительно
+            // отменить ванильный экран или оставить фоном.
+            // (Аддон уже автоматически открывает браузер при старте через Desktop.getDesktop().browse)
+        }
+
         if (event.newScreen is PauseScreen && event.newScreen !is ManiacPauseScreen) {
             event.setNewScreen(ManiacPauseScreen())
             return

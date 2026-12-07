@@ -33,6 +33,8 @@ import net.neoforged.neoforge.registries.DeferredHolder
 import net.neoforged.neoforge.registries.DeferredRegister
 import org.apache.logging.log4j.LogManager
 import org.apache.logging.log4j.Logger
+import dev.oter.maniaccore.animation.OterAnimationBridge
+import dev.oter.maniaccore.animation.OterAttachments
 
 @Mod(Maniaccore.MOD_ID)
 class Maniaccore(val modEventBus: IEventBus, val modContainer: ModContainer) {
@@ -86,6 +88,9 @@ class Maniaccore(val modEventBus: IEventBus, val modContainer: ModContainer) {
         NeoForge.EVENT_BUS.addListener(serverEvents::onPlayerLoggedOut)
         NeoForge.EVENT_BUS.addListener(serverEvents::onServerTick)
         NeoForge.EVENT_BUS.addListener(ManiacCommands::register)
+
+        OterAttachments.ATTACHMENT_TYPES.register(modEventBus)
+        NeoForge.EVENT_BUS.addListener(OterAnimationBridge::onStartTracking)
     }
 
     private fun onCommonSetup(event: FMLCommonSetupEvent) {

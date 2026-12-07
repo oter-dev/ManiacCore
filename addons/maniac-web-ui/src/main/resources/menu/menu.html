@@ -1,0 +1,200 @@
+<!doctype html>
+<html lang="ru">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width,initial-scale=1">
+    <title>MANIAC // ОБЩЕЖИТИЕ</title>
+    <style>
+        :root {
+          --bg: #07080c;
+          --card: #12141c;
+          --card-hover: #191c28;
+          --card-active: #1e1118;
+          --border: #212430;
+          --accent: #ff2e54;
+          --text: #f4f5f8;
+          --muted: #7d8399;
+        }
+        * { box-sizing: border-box; user-select: none; }
+        html, body {
+          margin: 0; height: 100%; overflow: hidden;
+          background: var(--bg); color: var(--text);
+          font-family: 'Inter', 'Segoe UI', system-ui, sans-serif;
+        }
+        #dorm-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; }
+        .scrim { position: fixed; inset: 0 64% 0 0; background: rgba(6,7,10,.36); z-index: 1; pointer-events: none; }
+        .topbar {
+          position: fixed; top: 0; left: 0; right: 0; height: 38px; z-index: 2;
+          display: flex; align-items: center; justify-content: space-between;
+          padding: 0 28px; background: rgba(7,8,12,.82);
+          border-bottom: 1px solid #1a1d28; font-size: 12px; color: #8c92a8; letter-spacing: .8px;
+        }
+        .status { display: flex; align-items: center; gap: 8px; color: var(--text); }
+        .dot { width: 6px; height: 6px; background: var(--accent); animation: pulse 1.4s steps(2, start) infinite; }
+        @keyframes pulse { to { background: #5a1624; } }
+
+        .stage {
+          position: relative; z-index: 3; height: 100%;
+          display: flex; align-items: center; padding-left: clamp(28px, 6vw, 90px);
+        }
+        .menu { width: 296px; }
+        h1 { margin: 0; font-size: 40px; font-weight: 800; letter-spacing: 3px; line-height: 1; }
+        .bar { width: 46px; height: 2px; background: var(--accent); margin: 10px 0 8px; }
+        h1 span { display: block; font-size: 12px; font-weight: 700; letter-spacing: 3px; color: var(--accent); }
+        .subtitle { margin-top: 6px; font-size: 11px; color: var(--muted); letter-spacing: 1px; }
+
+        .actions { margin-top: 26px; display: flex; flex-direction: column; gap: 10px; }
+        button {
+          font-family: inherit; cursor: pointer; border: 1px solid var(--border);
+          background: var(--card); color: #d4d8e4; display: flex; align-items: center;
+          transition: background .12s, border-color .12s, color .12s;
+        }
+        .btn-main {
+          width: 100%; height: 46px; padding: 0 14px; gap: 12px;
+          font-size: 13px; font-weight: 700; letter-spacing: 1.4px;
+        }
+        .btn-primary {
+          background: var(--card-active); border-color: var(--accent);
+          border-left: 2px solid var(--accent); color: var(--text);
+        }
+        .btn-main:hover {
+          background: var(--card-hover); border-color: var(--accent);
+          border-left: 2px solid var(--accent); color: #fff;
+        }
+        .btn-primary:hover { background: #28121b; }
+        .badge {
+          margin-left: auto; padding: 3px 8px; font-size: 11px;
+          background: #0a0b0f; color: var(--muted);
+        }
+        .icon-row { margin-top: 10px; display: flex; gap: 10px; }
+        .btn-icon { width: 42px; height: 42px; justify-content: center; color: var(--muted); }
+        .btn-icon:hover { background: var(--card-hover); border-color: var(--accent); color: var(--text); }
+        .btn-danger { color: var(--accent); }
+        .btn-danger:hover { background: #2e1018; border-color: var(--accent); color: #fff; }
+        .px-svg { width: 18px; height: 18px; shape-rendering: crispEdges; flex-shrink: 0; }
+    </style>
+</head>
+<body>
+<canvas id="dorm-bg"></canvas>
+<div class="scrim"></div>
+
+<header class="topbar">
+    <div>MANIAC // ОБЩЕЖИТИЕ</div>
+    <div class="status"><span class="dot"></span>ONLINE</div>
+</header>
+
+<main class="stage">
+    <section class="menu">
+        <h1>MANIAC<div class="bar"></div><span>ОБЩЕЖИТИЕ</span></h1>
+        <div class="subtitle">СЕКЦИЯ Б // ТИХИЙ ЧАС</div>
+
+        <div class="actions">
+            <button class="btn-main btn-primary" data-action="play" data-icon="play" onclick="sendAction('play')">
+                <svg class="px-svg" viewBox="0 0 12 10" fill="currentColor">
+                    <rect x="2" y="0" width="2" height="10"/><rect x="4" y="1" width="2" height="8"/>
+                    <rect x="6" y="2" width="2" height="6"/><rect x="8" y="3" width="2" height="4"/>
+                    <rect x="10" y="4" width="2" height="2"/>
+                </svg>
+                <span class="btn-label">ИГРАТЬ</span>
+            </button>
+
+            <button class="btn-main" data-action="nav:addons" data-icon="addons" onclick="sendAction('nav:addons')">
+                <svg class="px-svg" viewBox="0 0 12 10" fill="currentColor">
+                    <rect x="4" y="0" width="4" height="2"/><rect x="2" y="1" width="8" height="2"/>
+                    <rect x="0" y="2" width="4" height="6"/><rect x="8" y="2" width="4" height="6"/>
+                    <rect x="4" y="3" width="4" height="4"/><rect x="2" y="7" width="8" height="2"/>
+                    <rect x="4" y="8" width="4" height="2"/>
+                </svg>
+                <span class="btn-label">АДДОНЫ</span>
+                <span class="badge" id="addon-count">0</span>
+            </button>
+        </div>
+
+        <div class="icon-row">
+            <button class="btn-icon" data-action="nav:settings" data-icon="settings" data-icon-only="true" title="Настройки" onclick="sendAction('nav:settings')">
+                <svg class="px-svg" viewBox="0 0 12 10" fill="currentColor">
+                    <rect x="4" y="0" width="4" height="10"/><rect x="1" y="1" width="2" height="8"/>
+                    <rect x="9" y="1" width="2" height="8"/><rect x="0" y="2" width="12" height="1"/>
+                    <rect x="0" y="7" width="12" height="1"/><rect x="0" y="4" width="3" height="2"/>
+                    <rect x="9" y="4" width="3" height="2"/><rect x="5" y="4" width="2" height="2" fill="#12141c"/>
+                </svg>
+            </button>
+
+            <button class="btn-icon btn-danger" data-action="exit" data-icon="exit" data-icon-only="true" title="Выход из игры" onclick="sendAction('exit')">
+                <svg class="px-svg" viewBox="0 0 12 10" fill="currentColor">
+                    <rect x="0" y="0" width="7" height="1"/><rect x="0" y="9" width="7" height="1"/>
+                    <rect x="0" y="0" width="2" height="10"/><rect x="5" y="1" width="2" height="2"/>
+                    <rect x="5" y="7" width="2" height="2"/><rect x="4" y="4" width="8" height="2"/>
+                    <rect x="9" y="2" width="2" height="6"/><rect x="11" y="3" width="1" height="4"/>
+                </svg>
+            </button>
+        </div>
+    </section>
+</main>
+
+<script>
+    function sendAction(act) {
+      if (act === 'nav:addons') location.href = '/addons.html';
+      else if (act === 'nav:settings') location.href = '/settings.html';
+      fetch('/action/' + encodeURIComponent(act), { method: 'POST' }).catch(() => {});
+    }
+    fetch('/api/addons').then(r => r.json()).then(l => {
+      document.getElementById('addon-count').textContent = String(l.length);
+    }).catch(() => {});
+
+    const cvs = document.getElementById('dorm-bg'), ctx = cvs.getContext('2d');
+    let mx = 0.5, my = 0.5, tx = 0.5, ty = 0.5;
+    window.addEventListener('mousemove', e => { tx = e.clientX / Math.max(1, innerWidth); ty = e.clientY / Math.max(1, innerHeight); });
+    function resize() { cvs.width = innerWidth; cvs.height = innerHeight; }
+    addEventListener('resize', resize); resize();
+
+    function draw(now) {
+      mx += (tx - mx) * 0.08; my += (ty - my) * 0.08;
+      const w = cvs.width, h = cvs.height, t = now * 0.001;
+      const lampDim = (now % 7600 > 140 && now % 7600 < 210);
+      const vpX = w * 0.67 - (mx - 0.5) * 28, vpY = h * 0.45 - (my - 0.5) * 14;
+      const fw = Math.max(120, w * 0.17), fh = Math.max(130, h * 0.30);
+      const fx1 = vpX - fw / 2, fy1 = vpY - fh / 2;
+
+      ctx.fillStyle = '#07080c'; ctx.fillRect(0, 0, w, h);
+
+      const steps = 20;
+      for (let i = 0; i < steps; i++) {
+        const a = i / steps, b = (i + 1) / steps;
+        const xL0 = fx1 * a, xL1 = fx1 * b;
+        const xR0 = w + (fx1 + fw - w) * a, xR1 = w + (fx1 + fw - w) * b;
+        const yT0 = fy1 * a, yT1 = fy1 * b;
+        const yB0 = h + (fy1 + fh - h) * a, yB1 = h + (fy1 + fh - h) * b;
+        const k = (1 - a * 0.62) * (lampDim ? 0.55 : 1);
+
+        ctx.fillStyle = `rgb(${24*k|0},${26*k|0},${36*k|0})`;
+        ctx.fillRect(xL0, yT0, xL1 - xL0 + 1, yB0 - yT0);
+        ctx.fillRect(xR1 - 1, yT0, xR0 - xR1 + 1, yB0 - yT0);
+        ctx.fillStyle = (i % 2 === 0) ? `rgb(${14*k|0},${16*k|0},${22*k|0})` : `rgb(${11*k|0},${12*k|0},${17*k|0})`;
+        ctx.fillRect(xL0, yB1 - 1, xR0 - xL0, yB0 - yB1 + 1);
+      }
+
+      ctx.fillStyle = lampDim ? '#0a0b10' : '#10121a';
+      ctx.fillRect(fx1, fy1, fw, fh);
+      ctx.fillStyle = '#172033';
+      ctx.fillRect(vpX - fw * 0.24, fy1 + 14, fw * 0.48, fh * 0.46);
+
+      const d = Math.hypot(mx * w - vpX, my * h - vpY);
+      ctx.fillStyle = '#040507';
+      ctx.fillRect(vpX + 4, fy1 + fh * 0.42, 16, fh * 0.58);
+      if (d < 130 || lampDim) {
+        ctx.fillStyle = d < 95 ? '#ff2e54' : '#a31c36';
+        ctx.fillRect(vpX + 8, fy1 + fh * 0.48, 2, 2);
+        ctx.fillRect(vpX + 14, fy1 + fh * 0.48, 2, 2);
+      }
+
+      const sway = Math.sin(t * 1.1) * 4;
+      ctx.fillStyle = lampDim ? '#313646' : '#e6ecf8';
+      ctx.fillRect(vpX + sway - 24, fy1 * 0.64, 48, 4);
+
+      requestAnimationFrame(draw);
+    }
+    requestAnimationFrame(draw);
+</script>
+</body>
+</html>

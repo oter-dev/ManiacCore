@@ -29,6 +29,8 @@ import net.neoforged.neoforge.network.handling.IPayloadContext
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
+import dev.oter.maniaccore.animation.OterEmoteRequestPayload
+import dev.oter.maniaccore.animation.OterEmoteSyncPayload
 
 object CoreNetworkHandler : AddonNetworkBus {
     private const val CHANNEL_VERSION = "1"
@@ -64,6 +66,18 @@ object CoreNetworkHandler : AddonNetworkBus {
             SyncProfilePayload.TYPE,
             SyncProfilePayload.STREAM_CODEC,
             SyncProfilePayload::handle
+        )
+
+        registrar.playToServer(
+            OterEmoteRequestPayload.TYPE,
+            OterEmoteRequestPayload.STREAM_CODEC,
+            OterEmoteRequestPayload::handle
+        )
+
+        registrar.playToClient(
+            OterEmoteSyncPayload.TYPE,
+            OterEmoteSyncPayload.STREAM_CODEC,
+            OterEmoteSyncPayload::handle
         )
 
         registrar.playToClient(
