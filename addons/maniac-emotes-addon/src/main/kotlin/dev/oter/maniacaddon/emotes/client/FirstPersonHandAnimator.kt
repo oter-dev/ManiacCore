@@ -27,6 +27,8 @@ object AnimationStateManager {
     fun onClientTick(event: ClientTickEvent.Post) {
         val level = Minecraft.getInstance().level ?: return
         for (player in level.players()) {
+            dev.oter.maniacaddon.emotes.physics.BiomechanicalSolver.stepPlayer(player)
+
             val st = getOrCreate(player.uuid)
             val vx = (player.x - player.xo).toFloat()
             val vz = (player.z - player.zo).toFloat()
