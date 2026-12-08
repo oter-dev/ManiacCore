@@ -1,6 +1,7 @@
 package dev.oter.maniacaddon.emotes.client
 
 import dev.oter.maniacaddon.emotes.content.OterAnimations
+import dev.oter.maniacaddon.emotes.physics.BiomechanicalSolver
 import dev.oter.maniaccore.animation.OterAnimationBridge
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
@@ -59,7 +60,11 @@ class OterEmoteWheelScreen : Screen(Component.literal("OterEmotes")) {
         } else -1
 
         val stepDeg = if (items.isNotEmpty()) 360.0 / items.size else 90.0
-        val radius = if (items.size > 4) 124 else 104
+        val radius = when {
+            items.size > 6 -> 138
+            items.size > 4 -> 124
+            else -> 104
+        }
         for (i in items.indices) {
             val item = items[i]
             val isHover = i == hovered
@@ -87,6 +92,25 @@ class OterEmoteWheelScreen : Screen(Component.literal("OterEmotes")) {
             g.drawCenteredString(font, items[hovered].desc, cx, cy + radius + 44, 0xFFD4D8E4.toInt())
         } else {
             g.drawCenteredString(font, "OTER EMOTES [B]", cx, cy - 4, 0xFF7D8399.toInt())
+        }
+
+        // Телеметрия биомеханики локального игрока внизу экрана колеса
+        Minecraft.getInstance().player?.let { p ->
+            val bio = BiomechanicalSolver.get(p.uuid)
+            val stamPct = (bio.staminaController.sampleStamina(partialTick) * 100f).toInt().coerceIn(0, 100)
+            val loadPct = (bio.loadNormalized * 100f).toInt().coerceIn(0, 135)
+            val status = when {
+                bio.staminaController.isExhausted -> "ИСТОЩЕНИЕ (ТРЕМОР / БЛОК БЕГА)"
+                bio.bracingSolver.braceWeight > 0.25f -> "УПОР В ПРЕПЯТСТВИЕ"
+                loadPct >= 70 -> "ПЕРЕГРУЗ СПИНЫ"
+                else -> "НОРМА"
+            }
+            val stamColor = if (bio.staminaController.isExhausted) 0xFFFF2E54.toInt() else 0xFF9EA4B8.toInt()
+            g.drawCenteredString(
+                font,
+                "СТАМИНА: $stamPct%   •   НАГРУЗКА: $loadPct%   •   $status",
+                cx, height - 22, stamColor
+            )
         }
 
         super.render(g, mouseX, mouseY, partialTick)

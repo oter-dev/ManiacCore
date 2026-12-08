@@ -5,7 +5,7 @@ import dev.oter.maniacaddon.emotes.engine.AnimationClip
 import dev.oter.maniacaddon.emotes.engine.EasingCurve
 import dev.oter.maniacaddon.emotes.engine.Keyframe
 import dev.oter.maniacaddon.emotes.math.BoneTransform
-import dev.oter.maniacaddon.emotes.math.Vec3f
+import dev.oter.maniaccore.common.utils.math.Vec3f
 import dev.oter.maniacaddon.emotes.rig.BoneId
 import net.minecraft.client.Minecraft
 import net.minecraft.client.gui.GuiGraphics
@@ -37,7 +37,7 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
 
     private val editableBones = listOf(
         BoneId.PELVIS to "ТАЗ",
-        BoneId.TORSO to "ТОРC",
+        BoneId.TORSO to "ТОРС",
         BoneId.HEAD to "ГОЛОВА",
         BoneId.RIGHT_UPPER_ARM to "П.ПЛЕЧО",
         BoneId.RIGHT_FOREARM to "П.ПРЕДПЛ.",
@@ -63,6 +63,20 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
     private var zoom: Float = 1.15f
     private var draggingViewport = false
     private var draggingTimeline = false
+
+    // Живой тест биомеханики прямо внутри 3D-студии
+    var previewBiomechanics: Boolean = false
+        private set
+    var simLoad: Float = 0.0f
+        private set
+    var simStamina: Float = 1.0f
+        private set
+    var simSpeed: Float = 0.0f
+        private set
+
+    private var axisSliderX: EdSlider? = null
+    private var axisSliderY: EdSlider? = null
+    private var axisSliderZ: EdSlider? = null
 
     private var copiedBonePose: BoneTransform? = null
     private var statusToast: String = ""
@@ -97,11 +111,11 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
             showToast("Сброшено к стандартным")
         })
 
-        // Левая панель: выбор клипа и список костей
+        // Левая панель: выбор клипа и костей
         val lx = 8
         addRenderableWidget(EdBtn(lx, 40, 28, 22, "<") { cycleClip(-1) })
         addRenderableWidget(EdBtn(lx + 124, 40, 28, 22, ">") { cycleClip(1) })
-        addRenderableWidget(EdBtn(lx, 66, 152, 20, "+ НОВАЯ АНИМАЦИЯ") {
+        addRenderableWidget(EdBtn(lx, 66, 104, 20, "+ НОВАЯ") {
             val created = OterAnimations.createCustomClip()
             clipIds = OterAnimations.clips.keys.toList()
             selectedClipId = created.id
@@ -109,6 +123,17 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
             isPlaying = false
             rebuild()
             showToast("Создана ${created.id}")
+        })
+        addRenderableWidget(EdBtn(lx + 108, 66, 44, 20, "УД.") {
+            if (OterAnimations.deleteCustomClip(selectedClipId)) {
+                clipIds = OterAnimations.clips.keys.toList()
+                selectedClipId = clipIds.firstOrNull() ?: "greet"
+                timeSec = 0f
+                rebuild()
+                showToast("Пользовательский клип удалён")
+            } else {
+                showToast("Удалять можно только custom_*")
+            }
         })
 
         var by = 94
@@ -122,7 +147,7 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
             by += 21
         }
 
-        // Правая панель: режим (Вращение / Сдвиг / Размер), слайдеры XYZ и настройки клипа
+        // Правая панель: режим (Вращение / Сдвиг / Размер), слайдеры XYZ и биомех-тест
         val rx = width - 196
         val rw = 188
         val tabW = 60
@@ -137,77 +162,93 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
         val curTr = getEditableBoneTransform(selectedBone)
         when (mode) {
             TransformMode.ROTATE -> {
-                addAxisSlider(rx, 70, rw, "X", curTr.rotDeg.x, -180f, 180f, "°") { v ->
+                axisSliderX = addAxisSlider(rx, 70, rw, "X", curTr.rotDeg.x, -180f, 180f, "°") { v ->
                     updateBoneTransform { tr -> tr.copy(rotDeg = tr.rotDeg.copy(x = v)) }
                 }
-                addAxisSlider(rx, 98, rw, "Y", curTr.rotDeg.y, -180f, 180f, "°") { v ->
+                axisSliderY = addAxisSlider(rx, 98, rw, "Y", curTr.rotDeg.y, -180f, 180f, "°") { v ->
                     updateBoneTransform { tr -> tr.copy(rotDeg = tr.rotDeg.copy(y = v)) }
                 }
-                addAxisSlider(rx, 126, rw, "Z", curTr.rotDeg.z, -180f, 180f, "°") { v ->
+                axisSliderZ = addAxisSlider(rx, 126, rw, "Z", curTr.rotDeg.z, -180f, 180f, "°") { v ->
                     updateBoneTransform { tr -> tr.copy(rotDeg = tr.rotDeg.copy(z = v)) }
                 }
             }
             TransformMode.OFFSET -> {
-                addAxisSlider(rx, 70, rw, "X", curTr.offsetPx.x, -8f, 8f, "px") { v ->
+                axisSliderX = addAxisSlider(rx, 70, rw, "X", curTr.offsetPx.x, -8f, 8f, "px") { v ->
                     updateBoneTransform { tr -> tr.copy(offsetPx = tr.offsetPx.copy(x = v)) }
                 }
-                addAxisSlider(rx, 98, rw, "Y", curTr.offsetPx.y, -8f, 8f, "px") { v ->
+                axisSliderY = addAxisSlider(rx, 98, rw, "Y", curTr.offsetPx.y, -8f, 8f, "px") { v ->
                     updateBoneTransform { tr -> tr.copy(offsetPx = tr.offsetPx.copy(y = v)) }
                 }
-                addAxisSlider(rx, 126, rw, "Z", curTr.offsetPx.z, -8f, 8f, "px") { v ->
+                axisSliderZ = addAxisSlider(rx, 126, rw, "Z", curTr.offsetPx.z, -8f, 8f, "px") { v ->
                     updateBoneTransform { tr -> tr.copy(offsetPx = tr.offsetPx.copy(z = v)) }
                 }
             }
             TransformMode.SCALE -> {
-                addAxisSlider(rx, 70, rw, "X", curTr.scale.x, 0.25f, 2.25f, "x") { v ->
+                axisSliderX = addAxisSlider(rx, 70, rw, "X", curTr.scale.x, 0.25f, 2.25f, "x") { v ->
                     updateBoneTransform { tr -> tr.copy(scale = tr.scale.copy(x = v)) }
                 }
-                addAxisSlider(rx, 98, rw, "Y", curTr.scale.y, 0.25f, 2.25f, "x") { v ->
+                axisSliderY = addAxisSlider(rx, 98, rw, "Y", curTr.scale.y, 0.25f, 2.25f, "x") { v ->
                     updateBoneTransform { tr -> tr.copy(scale = tr.scale.copy(y = v)) }
                 }
-                addAxisSlider(rx, 126, rw, "Z", curTr.scale.z, 0.25f, 2.25f, "x") { v ->
+                axisSliderZ = addAxisSlider(rx, 126, rw, "Z", curTr.scale.z, 0.25f, 2.25f, "x") { v ->
                     updateBoneTransform { tr -> tr.copy(scale = tr.scale.copy(z = v)) }
                 }
             }
         }
 
-        addRenderableWidget(EdBtn(rx, 158, 92, 20, "СБРОС КОСТИ") {
+        addRenderableWidget(EdBtn(rx, 156, 62, 20, "СБРОС") {
             updateBoneTransform { BoneTransform.IDENTITY }
             rebuild()
         })
-        addRenderableWidget(EdBtn(rx + 96, 158, 44, 20, "КОП.") {
+        addRenderableWidget(EdBtn(rx + 66, 156, 40, 20, "КОП.") {
             copiedBonePose = getEditableBoneTransform(selectedBone)
             showToast("Поза кости скопирована")
         })
-        addRenderableWidget(EdBtn(rx + 144, 158, 44, 20, "ВСТ.") {
+        addRenderableWidget(EdBtn(rx + 110, 156, 40, 20, "ВСТ.") {
             copiedBonePose?.let { c ->
                 updateBoneTransform { c }
                 rebuild()
             }
         })
+        addRenderableWidget(EdBtn(rx + 154, 156, 34, 20, "Л↔П") {
+            mirrorLeftRightCurrentFrame()
+            rebuild()
+            showToast("Поза отзеркалена Л↔П")
+        })
 
-        // Параметры клипа (длительность, повтор, только верх тела)
-        addAxisSlider(rx, 190, rw, "ДЛИТ.", clip.durationSec, 0.5f, 6.0f, "с") { v ->
+        // Параметры клипа
+        addAxisSlider(rx, 184, rw, "ДЛИТ.", clip.durationSec, 0.5f, 6.0f, "с") { v ->
             clip.durationSec = v.coerceAtLeast(0.5f)
             if (timeSec > clip.durationSec) timeSec = clip.durationSec
         }
-        addRenderableWidget(EdBtn(rx, 220, 92, 20, if (clip.loop) "ЦИКЛ: ВКЛ" else "ЦИКЛ: ВЫКЛ", active = clip.loop) {
+        addRenderableWidget(EdBtn(rx, 212, 92, 20, if (clip.loop) "ЦИКЛ: ВКЛ" else "ЦИКЛ: ВЫКЛ", active = clip.loop) {
             clip.loop = !clip.loop
             rebuild()
         })
-        addRenderableWidget(EdBtn(rx + 96, 220, 92, 20, if (clip.upperBodyOnly) "ТОЛЬКО ВЕРХ" else "ВСЁ ТЕЛО", active = !clip.upperBodyOnly) {
+        addRenderableWidget(EdBtn(rx + 96, 212, 92, 20, if (clip.upperBodyOnly) "ТОЛЬКО ВЕРХ" else "ВСЁ ТЕЛО", active = !clip.upperBodyOnly) {
             clip.upperBodyOnly = !clip.upperBodyOnly
             rebuild()
         })
 
         val curKf = findClosestKeyframe(clip, timeSec, 0.08f)
         val easeName = curKf?.easing?.name?.take(8) ?: "SMOOTH"
-        addRenderableWidget(EdBtn(rx, 246, rw, 20, "КРИВАЯ: $easeName") {
+        addRenderableWidget(EdBtn(rx, 236, rw, 20, "КРИВАЯ: $easeName") {
             val targetKf = ensureKeyframeAt(clip, timeSec)
             val all = EasingCurve.entries
             targetKf.easing = all[(targetKf.easing.ordinal + 1) % all.size]
             rebuild()
         })
+
+        // Блок симуляции живого веса и усталости
+        addRenderableWidget(EdBtn(rx, 266, rw, 20, if (previewBiomechanics) "БИОМЕХ-ТЕСТ: ВКЛ" else "БИОМЕХ-ТЕСТ: ВЫКЛ", accent = previewBiomechanics) {
+            previewBiomechanics = !previewBiomechanics
+            rebuild()
+        })
+        if (previewBiomechanics && height >= 360) {
+            addAxisSlider(rx, 290, rw, "ГРУЗ", simLoad * 100f, 0f, 120f, "%") { v -> simLoad = v / 100f }
+            addAxisSlider(rx, 314, rw, "СТАМИНА", simStamina * 100f, 0f, 100f, "%") { v -> simStamina = v / 100f }
+            addAxisSlider(rx, 338, rw, "СКОРОСТЬ", simSpeed * 100f, 0f, 100f, "%") { v -> simSpeed = v / 100f }
+        }
 
         // Нижняя панель таймлайна
         val ty = height - 74
@@ -238,6 +279,31 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
         rebuild()
     }
 
+    private fun mirrorLeftRightCurrentFrame() {
+        val clip = currentClip()
+        val kf = ensureKeyframeAt(clip, timeSec)
+        fun swapPair(a: BoneId, b: BoneId) {
+            val ta = kf.bones[a] ?: BoneTransform.IDENTITY
+            val tb = kf.bones[b] ?: BoneTransform.IDENTITY
+            val newA = tb.copy(
+                offsetPx = Vec3f(-tb.offsetPx.x, tb.offsetPx.y, tb.offsetPx.z),
+                rotDeg = Vec3f(tb.rotDeg.x, -tb.rotDeg.y, -tb.rotDeg.z),
+                quatOverride = null
+            )
+            val newB = ta.copy(
+                offsetPx = Vec3f(-ta.offsetPx.x, ta.offsetPx.y, ta.offsetPx.z),
+                rotDeg = Vec3f(ta.rotDeg.x, -ta.rotDeg.y, -ta.rotDeg.z),
+                quatOverride = null
+            )
+            if (newA == BoneTransform.IDENTITY) kf.bones.remove(a) else kf.bones[a] = newA
+            if (newB == BoneTransform.IDENTITY) kf.bones.remove(b) else kf.bones[b] = newB
+        }
+        swapPair(BoneId.RIGHT_UPPER_ARM, BoneId.LEFT_UPPER_ARM)
+        swapPair(BoneId.RIGHT_FOREARM, BoneId.LEFT_FOREARM)
+        swapPair(BoneId.RIGHT_THIGH, BoneId.LEFT_THIGH)
+        swapPair(BoneId.RIGHT_SHIN, BoneId.LEFT_SHIN)
+    }
+
     private fun addAxisSlider(
         x: Int,
         y: Int,
@@ -248,15 +314,38 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
         max: Float,
         unit: String,
         onChange: (Float) -> Unit
-    ) {
+    ): EdSlider {
         val norm = ((current - min) / (max - min)).toDouble().coerceIn(0.0, 1.0)
-        addRenderableWidget(EdSlider(x, y, w, 22, label, norm, { n ->
+        val slider = EdSlider(x, y, w, 21, norm, { n ->
             val v = min + (n.toFloat() * (max - min))
             String.format("%s: %.2f%s", label, v, unit)
         }) { n ->
             val v = min + (n.toFloat() * (max - min))
             onChange(v)
-        })
+        }
+        addRenderableWidget(slider)
+        return slider
+    }
+
+    private fun syncSlidersToPlayhead() {
+        val tr = getEditableBoneTransform(selectedBone)
+        when (mode) {
+            TransformMode.ROTATE -> {
+                axisSliderX?.setDisplayValue(((tr.rotDeg.x + 180f) / 360f).toDouble())
+                axisSliderY?.setDisplayValue(((tr.rotDeg.y + 180f) / 360f).toDouble())
+                axisSliderZ?.setDisplayValue(((tr.rotDeg.z + 180f) / 360f).toDouble())
+            }
+            TransformMode.OFFSET -> {
+                axisSliderX?.setDisplayValue(((tr.offsetPx.x + 8f) / 16f).toDouble())
+                axisSliderY?.setDisplayValue(((tr.offsetPx.y + 8f) / 16f).toDouble())
+                axisSliderZ?.setDisplayValue(((tr.offsetPx.z + 8f) / 16f).toDouble())
+            }
+            TransformMode.SCALE -> {
+                axisSliderX?.setDisplayValue(((tr.scale.x - 0.25f) / 2.0f).toDouble())
+                axisSliderY?.setDisplayValue(((tr.scale.y - 0.25f) / 2.0f).toDouble())
+                axisSliderZ?.setDisplayValue(((tr.scale.z - 0.25f) / 2.0f).toDouble())
+            }
+        }
     }
 
     private fun getEditableBoneTransform(bone: BoneId): BoneTransform {
@@ -273,7 +362,6 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
 
     private fun ensureKeyframeAt(clip: AnimationClip, t: Float): Keyframe {
         findClosestKeyframe(clip, t, 0.06f)?.let { return it }
-        // Запекаем интерполированную позу в новый ключевой кадр, чтобы поза не прыгала
         evaluateCurrentPose()
         val copyMap = EnumMap<BoneId, BoneTransform>(BoneId::class.java)
         for ((b, tr) in tempPose) {
@@ -311,7 +399,6 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
     override fun renderBackground(g: GuiGraphics, mouseX: Int, mouseY: Int, partialTick: Float) {
         g.fill(0, 0, width, height, 0xFF07080C.toInt())
 
-        // Боковые панели
         g.fill(0, 0, width, 34, 0xFF0E1016.toInt())
         g.fill(0, 34, width, 35, 0xFF212430.toInt())
 
@@ -340,23 +427,26 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
                 }
                 if (!isPlaying) rebuild()
             }
+            syncSlidersToPlayhead()
         }
 
         renderBackground(g, mouseX, mouseY, partialTick)
 
-        // Заголовки
-        g.drawString(font, "OTEREMOTES STUDIO // 3D РЕДАКТОР", 12, 13, 0xFFF4F5F8.toInt(), false)
+        g.drawString(font, "OTEREMOTES STUDIO // 3D БИОМЕХ-РЕДАКТОР", 12, 13, 0xFFF4F5F8.toInt(), false)
         val clipTitle = OterAnimations.builtinTitles[clip.id] ?: clip.id.uppercase()
         g.drawCenteredString(font, clipTitle, 84, 47, 0xFFFF2E54.toInt())
 
-        // 3D Viewport с живым персонажем
         val vx1 = 170
         val vy1 = 38
         val vx2 = width - 208
         val vy2 = height - 84
         val floorY = vy1 + ((vy2 - vy1) * 0.78f).toInt()
         g.fill(vx1 + 24, floorY, vx2 - 24, floorY + 1, 0xFF232736.toInt())
-        g.drawString(font, "ЛКМ: ВРАЩАТЬ  •  КОЛЕСО: ЗУМ  •  КОСТЬ: ${selectedBone.name}", vx1 + 10, vy1 + 6, 0xFF7D8399.toInt(), false)
+        g.drawString(
+            font,
+            "ЛКМ: ВРАЩАТЬ  •  КОЛЕСО: ЗУМ  •  КОСТЬ: ${selectedBone.name}",
+            vx1 + 10, vy1 + 6, 0xFF7D8399.toInt(), false
+        )
 
         val player = Minecraft.getInstance().player
         if (player != null) {
@@ -380,7 +470,6 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
             g.disableScissor()
         }
 
-        // Таймлайн и маркеры ключевых кадров
         val tx1 = tlX1()
         val tx2 = tlX2()
         val ty = tlY()
@@ -457,6 +546,7 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
         val tw = (tlX2() - tx1).coerceAtLeast(1)
         val norm = ((mx - tx1) / tw).toFloat().coerceIn(0f, 1f)
         timeSec = norm * currentClip().durationSec
+        syncSlidersToPlayhead()
     }
 
     override fun onClose() {
@@ -499,13 +589,17 @@ class OterAnimationEditorScreen(private val parent: Screen?) : Screen(Component.
 
     private class EdSlider(
         x: Int, y: Int, w: Int, h: Int,
-        private val prefix: String,
         initialNorm: Double,
         private val fmt: (Double) -> String,
         private val onApply: (Double) -> Unit
     ) : AbstractSliderButton(x, y, w, h, Component.empty(), initialNorm.coerceIn(0.0, 1.0)) {
 
         init {
+            updateMessage()
+        }
+
+        fun setDisplayValue(norm: Double) {
+            this.value = norm.coerceIn(0.0, 1.0)
             updateMessage()
         }
 

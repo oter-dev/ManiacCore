@@ -1,7 +1,7 @@
 package dev.oter.maniacaddon.emotes.engine
 
 import dev.oter.maniacaddon.emotes.math.BoneTransform
-import dev.oter.maniacaddon.emotes.math.Vec3f
+import dev.oter.maniaccore.common.utils.math.Vec3f
 import dev.oter.maniacaddon.emotes.rig.BoneId
 import java.util.EnumMap
 import kotlin.math.sin
@@ -14,9 +14,9 @@ object ProceduralModifiers {
         timeSec: Float,
         pose: EnumMap<BoneId, BoneTransform>
     ) {
-        val isPanic = state.activeEmoteId == "panic"
-        val breathFreq = if (isPanic) 6.5f else 2.2f
-        val breathAmp = if (isPanic) 2.6f else 1.0f
+        val isPanic = state.activeEmoteId == "panic" || state.activeEmoteId == "catch_breath"
+        val breathFreq = if (isPanic) 6.4f else 2.2f
+        val breathAmp = if (isPanic) 2.5f else 1.0f
 
         val breathWave = sin(timeSec * breathFreq) * 0.7f + sin(timeSec * breathFreq * 2f - 0.6f) * 0.3f
         val chestScale = 1f + breathWave * 0.014f * breathAmp

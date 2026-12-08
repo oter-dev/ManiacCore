@@ -7,7 +7,7 @@ plugins {
 }
 
 group = "dev.oter.maniacaddon"
-version = project.findProperty("mod_version") ?: "1.0.0"
+version = project.findProperty("mod_version") ?: "2.0.0"
 
 base.archivesName.set("oter-emotes")
 

@@ -2,8 +2,8 @@ package dev.oter.maniacaddon.emotes.engine
 
 import dev.oter.maniacaddon.emotes.content.OterAnimations
 import dev.oter.maniacaddon.emotes.math.BoneTransform
-import dev.oter.maniacaddon.emotes.math.SpringDamper1D
-import dev.oter.maniacaddon.emotes.math.Vec3f
+import dev.oter.maniaccore.common.utils.math.SpringDamper1D
+import dev.oter.maniaccore.common.utils.math.Vec3f
 import dev.oter.maniacaddon.emotes.rig.BoneId
 import java.util.EnumMap
 import kotlin.math.exp

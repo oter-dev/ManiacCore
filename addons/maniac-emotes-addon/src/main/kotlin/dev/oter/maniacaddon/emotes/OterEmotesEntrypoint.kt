@@ -28,6 +28,7 @@ class OterEmotesEntrypoint : ManiacAddonEntrypoint {
     override suspend fun load(context: ManiacAddonContext, scope: CoroutineScope) {
         context.onClient {
             active = true
+            context.logger.info("OterEmotes Biomechanical Engine v2 initialized on client.")
 
             OterAnimationBridge.onClientEmoteSync = { uuid, ord, _ ->
                 if (active) {
@@ -47,6 +48,9 @@ class OterEmotesEntrypoint : ManiacAddonEntrypoint {
 
             if (!registered) {
                 registered = true
+                NeoForge.EVENT_BUS.addListener(Consumer<ClientTickEvent.Pre> {
+                    if (active) AnimationStateManager.onClientPreTick()
+                })
                 NeoForge.EVENT_BUS.addListener(Consumer<ClientTickEvent.Post> { e ->
                     if (active) AnimationStateManager.onClientTick(e)
                 })
@@ -69,5 +73,6 @@ class OterEmotesEntrypoint : ManiacAddonEntrypoint {
         active = false
         OterAnimationBridge.thirdPersonPoseProvider = null
         OterAnimationBridge.onClientEmoteSync = null
+        AnimationStateManager.clearAll()
     }
 }
