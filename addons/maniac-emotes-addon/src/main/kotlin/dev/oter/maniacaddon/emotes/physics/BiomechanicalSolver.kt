@@ -3,20 +3,26 @@ package dev.oter.maniacaddon.emotes.physics
 import dev.oter.maniacaddon.emotes.client.AnimationStateManager
 import dev.oter.maniacaddon.emotes.client.OterAnimationEditorScreen
 import dev.oter.maniacaddon.emotes.content.OterAnimations
-import dev.oter.maniacaddon.emotes.engine.AnimationPipeline
 import dev.oter.maniacaddon.emotes.math.BoneTransform
 import dev.oter.maniacaddon.emotes.rig.BoneId
+import dev.oter.maniaccore.animation.MutableThirdPersonPoseSnapshot
 import dev.oter.maniaccore.animation.ThirdPersonPartPose
 import dev.oter.maniaccore.animation.ThirdPersonPoseSnapshot
 import dev.oter.maniaccore.common.utils.math.DEG_TO_RAD
 import dev.oter.maniaccore.common.utils.math.LimbHitboxRig
 import dev.oter.maniaccore.common.utils.math.Quatf
-import dev.oter.maniaccore.common.utils.math.RAD_TO_DEG
 import dev.oter.maniaccore.common.utils.math.Vec3f
+import dev.oter.maniaccore.kinematics.FlatMath
+import dev.oter.maniaccore.kinematics.JointConstraints
+import dev.oter.maniaccore.kinematics.KIN_DEG_TO_RAD
+import dev.oter.maniaccore.kinematics.KinJoint
+import dev.oter.maniaccore.kinematics.MotionCurves
+import dev.oter.maniaccore.kinematics.SkeletonPoseBuffer
 import net.minecraft.client.Minecraft
 import net.minecraft.world.entity.player.Player
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.max
@@ -26,8 +32,20 @@ import kotlin.math.sin
 object BiomechanicalSolver {
 
     private val bioStates = ConcurrentHashMap<UUID, BiomechanicalState>()
-    private val previewIkL = FloatArray(2)
-    private val previewIkR = FloatArray(2)
+
+    // Преаллоцированные scratch-буферы для редактора, поз и OBB-проверки подошв (0 аллокаций)
+    private val editorPoseBuffer = SkeletonPoseBuffer()
+    private val editorScratch = MutableThirdPersonPoseSnapshot()
+    private val fallbackScratch = MutableThirdPersonPoseSnapshot()
+    private val overrideQuatScratch = FloatArray(4)
+    private val overrideMulScratch = FloatArray(4)
+    private val bootVecScratch = FloatArray(3)
+    private val bootAxScratch = FloatArray(3)
+    private val bootAzScratch = FloatArray(3)
+
+    // Хаотический аттрактор для превью усталости в редакторе
+    private var editorTremorTimeNs = 0L
+    private var edLx = 0.1f; private var edLy = 0f; private var edLz = 0f
 
     fun get(uuid: UUID): BiomechanicalState = bioStates.computeIfAbsent(uuid) { BiomechanicalState() }
 
@@ -45,442 +63,377 @@ object BiomechanicalSolver {
         bio.stepPhysics(player, panicEmoteActive = anim.activeEmoteId == "panic")
     }
 
-    fun buildThirdPersonPose(uuid: UUID, partialTick: Float): ThirdPersonPoseSnapshot {
-        val editor = OterAnimationEditorScreen.activeEditor
+    /**
+     * Главная Zero-Alloc точка входа для PlayerModelMixin через OterAnimationBridge.populatePoseProvider.
+     */
+    fun populateThirdPersonPose(
+        uuid: UUID,
+        partialTick: Float,
+        out: MutableThirdPersonPoseSnapshot
+    ): Boolean {
         val mc = Minecraft.getInstance()
+        val editor = OterAnimationEditorScreen.activeEditor
         if (editor != null && uuid == mc.player?.uuid) {
-            return if (editor.previewBiomechanics) {
-                buildEditorBiomechanicalPreview(editor, partialTick)
+            if (editor.previewBiomechanics) {
+                buildEditorPreviewInto(editor, out)
             } else {
-                snapshotFromStaticPose(editor.evaluateCurrentPose())
+                writeStaticPoseToMutable(editor.evaluateCurrentPose(), out)
             }
+            return true
         }
 
         val bio = get(uuid)
-        val anim = AnimationStateManager.getOrCreate(uuid)
         val pt = partialTick.coerceIn(0f, 1f)
-        val soa = bio.soaBuffer
-        soa.resetIdentity()
+        val lodTier = computeLodTier(mc, bio, uuid)
 
-        val px = lerp(bio.prevPosX, bio.currPosX, pt)
-        val py = lerp(bio.prevPosY, bio.currPosY, pt)
-        val pz = lerp(bio.prevPosZ, bio.currPosZ, pt)
-        val bodyYawDeg = lerpAngleDeg(bio.prevYawDeg, bio.currYawDeg, pt)
-        val anchoredYawDeg = lerpAngleDeg(bio.prevAnchoredPelvisYaw, bio.anchoredPelvisYaw, pt)
-        val pelvisLockOffsetDeg = wrapDeg(anchoredYawDeg - bodyYawDeg).coerceIn(-68f, 68f)
+        // 1. Считаем процедурную кинематику и физику по единому frameDt
+        bio.evaluateFramePose(uuid, pt, lodTier = lodTier)
 
-        val yawRad = bodyYawDeg * DEG_TO_RAD
-        val fwdX = -sin(yawRad); val fwdZ = cos(yawRad)
-        val leftX = cos(yawRad); val leftZ = sin(yawRad)
+        // 2. Если пользователь редактировал базовые позы (pose_idle / pose_walk / ...),
+        //    накладываем их поверх, пересчитываем DOF и мировые матрицы
+        val overridesApplied = applyCustomPoseOverridesIfAny(bio)
 
-        val speed = lerp(bio.prevSpeedSmooth, bio.speedSmooth, pt)
-        val sprintW = lerp(bio.prevSprintBlend, bio.sprintBlend, pt)
-        val sneakW = lerp(bio.prevSneakBlend, bio.sneakBlend, pt)
-        val airW = lerp(bio.prevAirBlend, bio.airBlend, pt)
-        val vertVel = lerp(bio.prevVertVel, bio.currVertVel, pt)
-        val highFallW = lerp(bio.prevHighFallBlend, bio.highFallBlend, pt)
-        val loadW = lerp(bio.prevLoadNormalized, bio.loadNormalized, pt)
-        val fatigueW = bio.staminaController.sampleFatigue(pt)
-        val brakeW = lerp(bio.prevBrakeIntensity, bio.brakeIntensity, pt)
-        val braceW = bio.bracingSolver.sampleBraceWeight(pt)
-        val pushW = bio.bracingSolver.sampleActivePushWeight(pt)
-        val pushPhase = bio.bracingSolver.samplePushPhase(pt)
-        val lazyLeanW = bio.bracingSolver.sampleLazyLeanWeight(pt)
-        val vaultW = bio.bracingSolver.sampleVaultWeight(pt)
-        val vaultPhase = bio.bracingSolver.sampleVaultPhase(pt)
-        val slideW = lerp(bio.prevSlideCrouchWeight, bio.slideCrouchWeight, pt)
-        val quadSettle = lerp(bio.prevQuadSettleWeight, bio.quadSettleWeight, pt)
-        val landingRollW = lerp(bio.prevLandingRollWeight, bio.landingRollWeight, pt)
-        val pivotShuffleW = lerp(bio.prevPivotShuffleWeight, bio.pivotShuffleWeight, pt)
-        val pivotShufflePhase = lerp(bio.prevPivotShufflePhase, bio.pivotShufflePhase, pt)
-        val moveDirFwd = lerp(bio.prevMoveDirFwd, bio.moveDirFwd, pt)
-        val moveDirLeft = lerp(bio.prevMoveDirLeft, bio.moveDirLeft, pt)
-        val brakeStepW = lerp(bio.prevBrakeStepWeight, bio.brakeStepWeight, pt)
-        val maniacScale = if (bio.isManiac) 1f else 0f
+        // 3. Точная OBB-привязка подошвы для полнотельных эмоций (catch_breath) или кастомных поз
+        val anim = AnimationStateManager.getOrCreate(uuid)
+        val needPostGround = overridesApplied ||
+                (anim.activeEmoteId != null && anim.emoteFadeInWeight > 0.01f) ||
+                bio.slideCrouchWeight > 0.05f ||
+                bio.landingRollWeight > 0.05f
 
-        val walkW = (speed * 4.8f).coerceIn(0f, 1f)
-        val idleW = (1f - walkW) * (1f - highFallW) * (1f - airW)
-        val timeSec = (anim.prevTickCount + (anim.tickCount - anim.prevTickCount) * pt) * 0.05f
-        val phase = lerp(bio.prevGaitPhase, bio.gaitPhase, pt)
-
-        val coreOut = CoreRigModule.evaluate(
-            soa = soa, pt = pt, timeSec = timeSec, phase = phase,
-            walkW = walkW, sprintW = sprintW, sneakW = sneakW,
-            airW = airW, vertVel = vertVel, highFallW = highFallW,
-            loadW = loadW, fatigueW = fatigueW, brakeW = brakeW, braceW = braceW,
-            pushW = pushW, pushPhase = pushPhase, lazyLeanW = lazyLeanW,
-            vaultW = vaultW, vaultPhase = vaultPhase,
-            slideW = slideW, quadSettle = quadSettle,
-            landingRollW = landingRollW, landingRollSide = bio.landingRollSide,
-            pelvisWorldLockOffsetDeg = pelvisLockOffsetDeg,
-            moveDirFwd = moveDirFwd, moveDirLeft = moveDirLeft,
-            maniacScale = maniacScale, bio = bio
-        )
-
-        val headPitch = lerp(anim.prevMotion.headPitchDeg, anim.currMotion.headPitchDeg, pt)
-        val headYawWorld = lerpAngleDeg(bio.prevHeadYawWorldDeg, bio.currHeadYawWorldDeg, pt)
-        val headYawRelToBody = wrapDeg(headYawWorld - bodyYawDeg)
-        VestibularHeadModule.evaluate(
-            soa = soa, pt = pt, timeSec = timeSec,
-            headPitchTarget = headPitch, headYawTarget = headYawRelToBody,
-            highFallW = highFallW, fatigueW = fatigueW, landingRollW = landingRollW,
-            core = coreOut, bio = bio
-        )
-
-        val lowerOut = LowerLimbsRigModule.evaluate(
-            soa = soa, pt = pt, timeSec = timeSec, phase = phase,
-            walkW = walkW, sprintW = sprintW, sneakW = sneakW,
-            airW = airW, vertVel = vertVel, highFallW = highFallW,
-            loadW = loadW, fatigueW = fatigueW, brakeW = brakeW,
-            slideW = slideW, quadSettle = quadSettle,
-            landingRollW = landingRollW, landingRollSide = bio.landingRollSide,
-            pivotShuffleW = pivotShuffleW, pivotShufflePhase = pivotShufflePhase,
-            pivotShuffleFoot = bio.pivotShuffleFoot, pivotTurnSign = bio.pivotTurnSign,
-            moveDirFwd = moveDirFwd, moveDirLeft = moveDirLeft,
-            brakeStepW = brakeStepW, brakeStepFootSide = bio.brakeStepFootSide,
-            brakeDirFwd = bio.brakeDirFwd, brakeDirLeft = bio.brakeDirLeft,
-            maniacScale = maniacScale, isSneakingRaw = anim.currMotion.isSneaking,
-            px = px, py = py, pz = pz,
-            fwdX = fwdX, fwdZ = fwdZ, leftX = leftX, leftZ = leftZ,
-            core = coreOut, bio = bio
-        )
-
-        val itemW = lerp(anim.prevItemWeight, anim.itemWeight, pt)
-        UpperLimbsRigModule.evaluate(
-            soa = soa, pt = pt, timeSec = timeSec, phase = phase,
-            walkW = walkW, sprintW = sprintW, sneakW = sneakW,
-            airW = airW, vertVel = vertVel, highFallW = highFallW,
-            loadW = loadW, fatigueW = fatigueW,
-            slideW = slideW, landingRollW = landingRollW, landingRollSide = bio.landingRollSide,
-            itemW = itemW, maniacScale = maniacScale,
-            waistPos = Vec3f(lowerOut.pelvisShiftX, lowerOut.waistY, coreOut.pelvisOffsetZ),
-            px = px, py = py, pz = pz,
-            fwdX = fwdX, fwdZ = fwdZ, leftX = leftX, leftZ = leftZ,
-            core = coreOut, bio = bio
-        )
-
-        applyPoseOverrideToSoA("pose_idle", idleW, soa)
-        applyPoseOverrideToSoA("pose_walk", walkW * (1f - sprintW), soa)
-        applyPoseOverrideToSoA("pose_sprint", sprintW, soa)
-        applyPoseOverrideToSoA("pose_sneak", sneakW, soa)
-        applyPoseOverrideToSoA("pose_fall", highFallW, soa)
-
-        val emoteId = anim.activeEmoteId
-        val emoteW = lerp(anim.prevEmoteFadeInWeight, anim.emoteFadeInWeight, pt)
-        if (emoteId != null && emoteW > 0.001f) {
-            val clip = OterAnimations.clips[emoteId]
-            val emotePose = AnimationPipeline.evaluatePose(anim, pt) { id -> OterAnimations.clips[id] }
-            val allowFullBody = (walkW < 0.25f) && (clip?.upperBodyOnly != true)
-            val rHitBlock = 1f - (bio.hitMatrix.prevRightArmOverride + (bio.hitMatrix.rightArmOverride - bio.hitMatrix.prevRightArmOverride) * pt)
-            val lHitBlock = 1f - (bio.hitMatrix.prevLeftArmOverride + (bio.hitMatrix.leftArmOverride - bio.hitMatrix.prevLeftArmOverride) * pt)
-
-            for (b in BoneId.entries) {
-                val tr = emotePose[b] ?: continue
-                if (!allowFullBody && b != BoneId.RIGHT_UPPER_ARM && b != BoneId.RIGHT_FOREARM &&
-                    b != BoneId.LEFT_UPPER_ARM && b != BoneId.LEFT_FOREARM &&
-                    b != BoneId.TORSO && b != BoneId.HEAD
-                ) continue
-
-                when (b) {
-                    BoneId.PELVIS -> soa.slerpJointTo(JointId.PELVIS, tr.toQuat(), emoteW)
-                    BoneId.TORSO -> {
-                        val qHalf = Quatf.IDENTITY.slerp(tr.toQuat(), 0.52f)
-                        soa.slerpJointTo(JointId.LUMBAR_SPINE, qHalf, emoteW)
-                        soa.slerpJointTo(JointId.CHEST, qHalf, emoteW)
-                    }
-                    BoneId.HEAD -> {
-                        soa.slerpJointTo(JointId.NECK, Quatf.IDENTITY.slerp(tr.toQuat(), 0.35f), emoteW)
-                        soa.slerpJointTo(JointId.HEAD, Quatf.IDENTITY.slerp(tr.toQuat(), 0.65f), emoteW)
-                    }
-                    BoneId.RIGHT_UPPER_ARM -> soa.slerpJointTo(JointId.RIGHT_UPPER_ARM, tr.toQuat(), emoteW * rHitBlock)
-                    BoneId.RIGHT_FOREARM -> soa.slerpJointTo(JointId.RIGHT_FOREARM, tr.toQuat(), emoteW * rHitBlock)
-                    BoneId.LEFT_UPPER_ARM -> soa.slerpJointTo(JointId.LEFT_UPPER_ARM, tr.toQuat(), emoteW * lHitBlock)
-                    BoneId.LEFT_FOREARM -> soa.slerpJointTo(JointId.LEFT_FOREARM, tr.toQuat(), emoteW * lHitBlock)
-                    BoneId.RIGHT_THIGH -> soa.slerpJointTo(JointId.RIGHT_THIGH, tr.toQuat(), emoteW)
-                    BoneId.RIGHT_SHIN -> soa.slerpJointTo(JointId.RIGHT_SHIN, tr.toQuat(), emoteW)
-                    BoneId.LEFT_THIGH -> soa.slerpJointTo(JointId.LEFT_THIGH, tr.toQuat(), emoteW)
-                    BoneId.LEFT_SHIN -> soa.slerpJointTo(JointId.LEFT_SHIN, tr.toQuat(), emoteW)
-                    else -> {}
-                }
-            }
+        if (needPostGround && lodTier <= 1) {
+            refineGroundContactObb(bio)
+        } else if (overridesApplied) {
+            JointConstraints.clampAll(bio.poseBuffer)
+            bio.poseBuffer.computeWorldTransforms()
+            val px = MotionCurves.lerp(bio.prevPosX, bio.currPosX, pt)
+            val py = MotionCurves.lerp(bio.prevPosY, bio.currPosY, pt)
+            val pz = MotionCurves.lerp(bio.prevPosZ, bio.currPosZ, pt)
+            val yaw = bio.prevYawDeg + MotionCurves.wrapDeg(bio.currYawDeg - bio.prevYawDeg) * pt
+            bio.limbHitboxes.updateFromSkeletonBuffer(bio.poseBuffer, px, py, pz, yaw)
         }
 
-        soa.clampAllDof()
-        soa.computeWorldRotations()
-
-        val pinnedWaistY = postSolveGroundWaistY(
-            soa = soa,
-            fallbackWaistY = lowerOut.waistY,
-            liftLPx = lowerOut.liftLPx,
-            liftRPx = lowerOut.liftRPx,
-            onGround = bio.currOnGround,
-            isSneaking = anim.currMotion.isSneaking,
-            vaultW = vaultW,
-            vaultPhase = vaultPhase
-        )
-        bio.lastResolvedWaistY = pinnedWaistY
-
-        // Обновляем покостные 3D-хитбоксы конечностей в ManiacCore (LimbHitboxRig)
-        updateLimbHitboxes(bio, soa, px, py, pz, bodyYawDeg, lowerOut.pelvisShiftX, pinnedWaistY, coreOut.pelvisOffsetZ)
-
-        return projectSoAToSnapshot(soa, lowerOut.pelvisShiftX, pinnedWaistY, coreOut.pelvisOffsetZ, maniacScale)
+        // 4. Экспортируем в MutableThirdPersonPoseSnapshot (Single Source of Truth)
+        val scaleX = (if (bio.isManiac) 1.06f else 1.0f) * bio.chestBreathScale
+        val scaleY = if (bio.isManiac) 1.03f else 1.0f
+        val scaleZ = (if (bio.isManiac) 1.05f else 1.0f) * bio.chestBreathScale
+        bio.poseBuffer.exportToSnapshot(out, scaleX, scaleY, scaleZ)
+        return true
     }
 
     /**
-     * Точная OBB-привязка подошвы к полу: учитывает толщину ботинка 4x6x4 (углы куба),
-     * полностью исключая уход ботинок под землю при глубоком приседе, и опускает таз
-     * на реальную ступеньку при подъёме/спуске по лестнице.
+     * Фолбэк-совместимость для ThirdPersonPoseProvider и внешних потребителей ThirdPersonPoseSnapshot.
      */
-    private fun postSolveGroundWaistY(
-        soa: SkeletonSoABuffer,
-        fallbackWaistY: Float,
-        liftLPx: Float,
-        liftRPx: Float,
-        onGround: Boolean,
-        isSneaking: Boolean,
-        vaultW: Float,
-        vaultPhase: Float
-    ): Float {
-        if (vaultW > 0.15f) return fallbackWaistY - sin(vaultPhase * Math.PI.toFloat()) * 4.5f * vaultW
-        if (!onGround) return fallbackWaistY
+    fun buildThirdPersonPose(uuid: UUID, partialTick: Float): ThirdPersonPoseSnapshot {
+        populateThirdPersonPose(uuid, partialTick, fallbackScratch)
+        return snapshotFromMutable(fallbackScratch)
+    }
 
-        val qPelvis = soa.getWorldQuat(JointId.PELVIS)
-        val rHipRelY = qPelvis.rotateVec(Vec3f(-1.9f, 0f, 0f)).y
-        val lHipRelY = qPelvis.rotateVec(Vec3f(1.9f, 0f, 0f)).y
+    /**
+     * Без-аллокационный raycast луча (атаки/выстрела) по 10 покостным 3D-хитбоксам игрока.
+     * Возвращает индекс конечности (LimbHitboxRig.HEAD .. LEFT_SHIN) или -1 при промахе.
+     */
+    fun raycastLimbHit(
+        targetUuid: UUID,
+        originX: Double, originY: Double, originZ: Double,
+        dirX: Double, dirY: Double, dirZ: Double,
+        maxDistance: Double,
+        padding: Float = 0.03f
+    ): Int {
+        val bio = bioStates[targetUuid] ?: return -1
+        val boxes = bio.limbHitboxes.worldBoxes
+        var bestT = maxDistance
+        var bestLimb = -1
 
-        val qRThighW = soa.getWorldQuat(JointId.RIGHT_THIGH)
-        val qRShinW = soa.getWorldQuat(JointId.RIGHT_SHIN)
-        val qLThighW = soa.getWorldQuat(JointId.LEFT_THIGH)
-        val qLShinW = soa.getWorldQuat(JointId.LEFT_SHIN)
+        val invDx = if (abs(dirX) > 1e-8) 1.0 / dirX else 1e12
+        val invDy = if (abs(dirY) > 1e-8) 1.0 / dirY else 1e12
+        val invDz = if (abs(dirZ) > 1e-8) 1.0 / dirZ else 1e12
 
-        // Учитываем нижние углы OBB куба ботинка (4x4 px), чтобы согнутый ботинок не уходил под блок!
-        val rShinLowestY = qRShinW.rotateVec(Vec3f(0f, 6f, 0f)).y +
-                2f * abs(qRShinW.rotateVec(Vec3f.X_AXIS).y) +
-                2f * abs(qRShinW.rotateVec(Vec3f.Z_AXIS).y)
-        val lShinLowestY = qLShinW.rotateVec(Vec3f(0f, 6f, 0f)).y +
-                2f * abs(qLShinW.rotateVec(Vec3f.X_AXIS).y) +
-                2f * abs(qLShinW.rotateVec(Vec3f.Z_AXIS).y)
+        for (i in 0 until LimbHitboxRig.LIMB_COUNT) {
+            val b = i * 6
+            val minX = (boxes[b] - padding).toDouble()
+            val minY = (boxes[b + 1] - padding).toDouble()
+            val minZ = (boxes[b + 2] - padding).toDouble()
+            val maxX = (boxes[b + 3] + padding).toDouble()
+            val maxY = (boxes[b + 4] + padding).toDouble()
+            val maxZ = (boxes[b + 5] + padding).toDouble()
 
-        val rDrop = qRThighW.rotateVec(Vec3f(0f, 6f, 0f)).y + rShinLowestY
-        val lDrop = qLThighW.rotateVec(Vec3f(0f, 6f, 0f)).y + lShinLowestY
+            val t1 = (minX - originX) * invDx
+            val t2 = (maxX - originX) * invDx
+            val t3 = (minY - originY) * invDy
+            val t4 = (maxY - originY) * invDy
+            val t5 = (minZ - originZ) * invDz
+            val t6 = (maxZ - originZ) * invDz
 
-        // При приседе Minecraft опускает PoseStack игрока на 0.125 блока (2.0 px)
-        val floorBaseY = if (isSneaking) 21.8f else 24.0f
-        val effLiftL = liftLPx.coerceIn(-9.2f, 8.2f)
-        val effLiftR = liftRPx.coerceIn(-9.2f, 8.2f)
+            val tMin = max(max(min(t1, t2), min(t3, t4)), min(t5, t6))
+            val tMax = min(min(max(t1, t2), max(t3, t4)), max(t5, t6))
 
-        val waistForL = (floorBaseY - effLiftL) - (lHipRelY + lDrop)
-        val waistForR = (floorBaseY - effLiftR) - (rHipRelY + rDrop)
+            if (tMax >= 0.0 && tMin <= tMax && tMin < bestT) {
+                bestT = max(0.0, tMin)
+                bestLimb = i
+            }
+        }
+        return bestLimb
+    }
 
+    private fun computeLodTier(mc: Minecraft, bio: BiomechanicalState, uuid: UUID): Int {
+        if (uuid == mc.player?.uuid) return 0
+        val cam = mc.gameRenderer.mainCamera.position
+        val dx = bio.currPosX - cam.x.toFloat()
+        val dy = bio.currPosY - cam.y.toFloat()
+        val dz = bio.currPosZ - cam.z.toFloat()
+        val distSq = dx * dx + dy * dy + dz * dz
         return when {
-            // Обе ноги на нижней ступеньке -> опускаем всё тело на реальную ступеньку
-            effLiftL < -1.2f && effLiftR < -1.2f -> max(waistForL, waistForR).coerceIn(8.5f, 22.8f)
-            // Мост между двумя разными ступеньками -> сглаженный перенос веса между нижней и верхней
-            abs(effLiftL - effLiftR) > 2.5f -> lerp(min(waistForL, waistForR), max(waistForL, waistForR), 0.45f).coerceIn(8.5f, 22.0f)
-            // Ровная поверхность -> ставим более длинную опорную ногу ровно в ноль на пол
-            else -> min(waistForL, waistForR).coerceIn(8.5f, 20.5f)
+            distSq < 256f -> 0    // < 16 блоков: полная кинематика, Wall-Skim, FootLock, цепи, хитбоксы
+            distSq < 1600f -> 1   // 16..40 блоков: IK + FootLock, без тяжёлых воксельных проекций колен/стен
+            else -> 2             // > 40 блоков: сверхлёгкий процедурный цикл
         }
     }
 
-    private fun updateLimbHitboxes(
-        bio: BiomechanicalState,
-        soa: SkeletonSoABuffer,
-        px: Float, py: Float, pz: Float,
-        bodyYawDeg: Float,
-        pelvisShiftX: Float, waistY: Float, pelvisOffsetZ: Float
-    ) {
-        val rig = bio.limbHitboxes
-        val waistPos = Vec3f(pelvisShiftX, waistY, pelvisOffsetZ)
-        val qPelvis = soa.getWorldQuat(JointId.PELVIS)
-        val qLumbarW = soa.getWorldQuat(JointId.LUMBAR_SPINE)
-        val qChestW = soa.getWorldQuat(JointId.CHEST)
-        val qSpineVisual = qLumbarW.slerp(qChestW, 0.50f)
+    /**
+     * Применяет пользовательские модификаторы базовых поз (pose_idle / pose_walk / ...),
+     * если хотя бы одна из них не пуста в OterAnimations.clips.
+     */
+    private fun applyCustomPoseOverridesIfAny(bio: BiomechanicalState): Boolean {
+        val walkW = bio.walkBlend
+        val sprintW = bio.sprintBlend
+        val sneakW = bio.sneakBlend
+        val highFallW = bio.highFallBlend
+        val idleW = (1f - walkW) * (1f - highFallW) * (1f - bio.airBlend)
 
-        val midSpinePos = waistPos + qLumbarW.rotateVec(Vec3f(0f, -6f, 0f))
-        val neckBasePos = midSpinePos + qChestW.rotateVec(Vec3f(0f, -6f, 0f))
-        val bodyTopPos = waistPos + qSpineVisual.rotateVec(Vec3f(0f, -12f, 0f))
-
-        val qRClavW = soa.getWorldQuat(JointId.RIGHT_CLAVICLE)
-        val qLClavW = soa.getWorldQuat(JointId.LEFT_CLAVICLE)
-        val rShoulder = midSpinePos + qChestW.rotateVec(Vec3f(-2f, -4f, 0f)) + qRClavW.rotateVec(Vec3f(-3f, 0f, 0f))
-        val lShoulder = midSpinePos + qChestW.rotateVec(Vec3f(2f, -4f, 0f)) + qLClavW.rotateVec(Vec3f(3f, 0f, 0f))
-
-        val rHip = waistPos + qPelvis.rotateVec(Vec3f(-1.9f, 0f, 0f))
-        val lHip = waistPos + qPelvis.rotateVec(Vec3f(1.9f, 0f, 0f))
-
-        val qRUpW = soa.getWorldQuat(JointId.RIGHT_UPPER_ARM)
-        val qRForeW = soa.getWorldQuat(JointId.RIGHT_FOREARM)
-        val qLUpW = soa.getWorldQuat(JointId.LEFT_UPPER_ARM)
-        val qLForeW = soa.getWorldQuat(JointId.LEFT_FOREARM)
-        val qRThighW = soa.getWorldQuat(JointId.RIGHT_THIGH)
-        val qRShinW = soa.getWorldQuat(JointId.RIGHT_SHIN)
-        val qLThighW = soa.getWorldQuat(JointId.LEFT_THIGH)
-        val qLShinW = soa.getWorldQuat(JointId.LEFT_SHIN)
-
-        rig.updateLimbBox(LimbHitboxRig.HEAD, px, py, pz, bodyYawDeg, neckBasePos, Vec3f(0f, -4f, 0f), Vec3f(4f, 4f, 4f), soa.getWorldQuat(JointId.HEAD))
-        rig.updateLimbBox(LimbHitboxRig.TORSO, px, py, pz, bodyYawDeg, bodyTopPos, Vec3f(0f, 6f, 0f), Vec3f(4f, 6f, 2f), qSpineVisual)
-        rig.updateLimbBox(LimbHitboxRig.RIGHT_UPPER_ARM, px, py, pz, bodyYawDeg, rShoulder, Vec3f(-1f, 2f, 0f), Vec3f(2f, 3f, 2f), qRUpW)
-        rig.updateLimbBox(LimbHitboxRig.RIGHT_FOREARM, px, py, pz, bodyYawDeg, rShoulder + qRUpW.rotateVec(Vec3f(0f, 4f, 0f)), Vec3f(-1f, 3f, 0f), Vec3f(2f, 3f, 2f), qRForeW)
-        rig.updateLimbBox(LimbHitboxRig.LEFT_UPPER_ARM, px, py, pz, bodyYawDeg, lShoulder, Vec3f(1f, 2f, 0f), Vec3f(2f, 3f, 2f), qLUpW)
-        rig.updateLimbBox(LimbHitboxRig.LEFT_FOREARM, px, py, pz, bodyYawDeg, lShoulder + qLUpW.rotateVec(Vec3f(0f, 4f, 0f)), Vec3f(1f, 3f, 0f), Vec3f(2f, 3f, 2f), qLForeW)
-        rig.updateLimbBox(LimbHitboxRig.RIGHT_THIGH, px, py, pz, bodyYawDeg, rHip, Vec3f(0f, 3f, 0f), Vec3f(2f, 3f, 2f), qRThighW)
-        rig.updateLimbBox(LimbHitboxRig.RIGHT_SHIN, px, py, pz, bodyYawDeg, rHip + qRThighW.rotateVec(Vec3f(0f, 6f, 0f)), Vec3f(0f, 3f, 0f), Vec3f(2f, 3f, 2f), qRShinW)
-        rig.updateLimbBox(LimbHitboxRig.LEFT_THIGH, px, py, pz, bodyYawDeg, lHip, Vec3f(0f, 3f, 0f), Vec3f(2f, 3f, 2f), qLThighW)
-        rig.updateLimbBox(LimbHitboxRig.LEFT_SHIN, px, py, pz, bodyYawDeg, lHip + qLThighW.rotateVec(Vec3f(0f, 6f, 0f)), Vec3f(0f, 3f, 0f), Vec3f(2f, 3f, 2f), qLShinW)
+        var applied = false
+        applied = applySingleClipOverride("pose_idle", idleW, bio.poseBuffer) || applied
+        applied = applySingleClipOverride("pose_walk", walkW * (1f - sprintW), bio.poseBuffer) || applied
+        applied = applySingleClipOverride("pose_sprint", sprintW, bio.poseBuffer) || applied
+        applied = applySingleClipOverride("pose_sneak", sneakW, bio.poseBuffer) || applied
+        applied = applySingleClipOverride("pose_fall", highFallW, bio.poseBuffer) || applied
+        return applied
     }
 
-    private fun projectSoAToSnapshot(
-        soa: SkeletonSoABuffer,
-        pelvisShiftX: Float,
-        waistY: Float,
-        pelvisOffsetZ: Float,
-        maniacScale: Float
-    ): ThirdPersonPoseSnapshot {
-        val waistPos = Vec3f(pelvisShiftX, waistY, pelvisOffsetZ)
-        val qPelvis = soa.getWorldQuat(JointId.PELVIS)
-        val qLumbarW = soa.getWorldQuat(JointId.LUMBAR_SPINE)
-        val qChestW = soa.getWorldQuat(JointId.CHEST)
-        val qSpineVisual = qLumbarW.slerp(qChestW, 0.50f)
-
-        val midSpinePos = waistPos + qLumbarW.rotateVec(Vec3f(0f, -6f, 0f))
-        val neckBasePos = midSpinePos + qChestW.rotateVec(Vec3f(0f, -6f, 0f))
-        val bodyTopPos = waistPos + qSpineVisual.rotateVec(Vec3f(0f, -12f, 0f))
-
-        val qRClavW = soa.getWorldQuat(JointId.RIGHT_CLAVICLE)
-        val qLClavW = soa.getWorldQuat(JointId.LEFT_CLAVICLE)
-        val rClavRoot = midSpinePos + qChestW.rotateVec(Vec3f(-2f, -4f, 0f))
-        val lClavRoot = midSpinePos + qChestW.rotateVec(Vec3f(2f, -4f, 0f))
-        val rShoulderPos = rClavRoot + qRClavW.rotateVec(Vec3f(-3f, 0f, 0f))
-        val lShoulderPos = lClavRoot + qLClavW.rotateVec(Vec3f(3f, 0f, 0f))
-
-        val rHipPos = waistPos + qPelvis.rotateVec(Vec3f(-1.9f, 0f, 0f))
-        val lHipPos = waistPos + qPelvis.rotateVec(Vec3f(1.9f, 0f, 0f))
-
-        val torsoScale = if (maniacScale > 0.5f) Vec3f(1.06f, 1.03f, 1.05f) else Vec3f.ONE
-
-        return ThirdPersonPoseSnapshot(
-            body = part(bodyTopPos, qSpineVisual, torsoScale),
-            head = part(neckBasePos, soa.getWorldQuat(JointId.HEAD)),
-            rightUpperArm = part(rShoulderPos, soa.getWorldQuat(JointId.RIGHT_UPPER_ARM)),
-            rightForearm = part(Vec3f(0f, 4f, -0.5f), soa.getLocalQuat(JointId.RIGHT_FOREARM)),
-            leftUpperArm = part(lShoulderPos, soa.getWorldQuat(JointId.LEFT_UPPER_ARM)),
-            leftForearm = part(Vec3f(0f, 4f, -0.5f), soa.getLocalQuat(JointId.LEFT_FOREARM)),
-            rightThigh = part(rHipPos, soa.getWorldQuat(JointId.RIGHT_THIGH)),
-            rightShin = part(Vec3f(0f, 6f, 0.5f), soa.getLocalQuat(JointId.RIGHT_SHIN)),
-            leftThigh = part(lHipPos, soa.getWorldQuat(JointId.LEFT_THIGH)),
-            leftShin = part(Vec3f(0f, 6f, 0.5f), soa.getLocalQuat(JointId.LEFT_SHIN))
-        )
-    }
-
-    private fun applyPoseOverrideToSoA(clipId: String, weight: Float, soa: SkeletonSoABuffer) {
-        if (weight <= 0.01f) return
-        val clip = OterAnimations.clips[clipId] ?: return
-        val kf = clip.keyframes.firstOrNull() ?: return
-        if (kf.bones.isEmpty()) return
+    private fun applySingleClipOverride(clipId: String, weight: Float, buf: SkeletonPoseBuffer): Boolean {
+        if (weight <= 0.01f) return false
+        val clip = OterAnimations.clips[clipId] ?: return false
+        val kf = clip.keyframes.firstOrNull() ?: return false
+        if (kf.bones.isEmpty()) return false
 
         for ((bone, delta) in kf.bones) {
-            val r = delta.rotDeg * weight
+            val rx = delta.rotDeg.x * weight
+            val ry = delta.rotDeg.y * weight
+            val rz = delta.rotDeg.z * weight
+            if (rx == 0f && ry == 0f && rz == 0f) continue
+
             when (bone) {
-                BoneId.PELVIS -> soa.mulEulerDeg(JointId.PELVIS, r.x, r.y, r.z)
+                BoneId.PELVIS -> mulEulerToJoint(buf, KinJoint.PELVIS, rx, ry, rz)
                 BoneId.TORSO -> {
-                    soa.mulEulerDeg(JointId.LUMBAR_SPINE, r.x * 0.45f, r.y * 0.45f, r.z * 0.45f)
-                    soa.mulEulerDeg(JointId.CHEST, r.x * 0.55f, r.y * 0.55f, r.z * 0.55f)
+                    mulEulerToJoint(buf, KinJoint.LUMBAR_SPINE, rx * 0.45f, ry * 0.45f, rz * 0.45f)
+                    mulEulerToJoint(buf, KinJoint.CHEST, rx * 0.55f, ry * 0.55f, rz * 0.55f)
                 }
-                BoneId.HEAD -> soa.mulEulerDeg(JointId.HEAD, r.x, r.y, r.z)
-                BoneId.RIGHT_UPPER_ARM -> soa.mulEulerDeg(JointId.RIGHT_UPPER_ARM, r.x, r.y, r.z)
-                BoneId.RIGHT_FOREARM -> soa.mulEulerDeg(JointId.RIGHT_FOREARM, r.x, r.y, r.z)
-                BoneId.LEFT_UPPER_ARM -> soa.mulEulerDeg(JointId.LEFT_UPPER_ARM, r.x, r.y, r.z)
-                BoneId.LEFT_FOREARM -> soa.mulEulerDeg(JointId.LEFT_FOREARM, r.x, r.y, r.z)
-                BoneId.RIGHT_THIGH -> soa.mulEulerDeg(JointId.RIGHT_THIGH, r.x, r.y, r.z)
-                BoneId.RIGHT_SHIN -> soa.mulEulerDeg(JointId.RIGHT_SHIN, r.x, r.y, r.z)
-                BoneId.LEFT_THIGH -> soa.mulEulerDeg(JointId.LEFT_THIGH, r.x, r.y, r.z)
-                BoneId.LEFT_SHIN -> soa.mulEulerDeg(JointId.LEFT_SHIN, r.x, r.y, r.z)
+                BoneId.HEAD -> mulEulerToJoint(buf, KinJoint.HEAD, rx, ry, rz)
+                BoneId.RIGHT_UPPER_ARM -> mulEulerToJoint(buf, KinJoint.RIGHT_UPPER_ARM, rx, ry, rz)
+                BoneId.RIGHT_FOREARM -> mulEulerToJoint(buf, KinJoint.RIGHT_FOREARM, rx, ry, rz)
+                BoneId.LEFT_UPPER_ARM -> mulEulerToJoint(buf, KinJoint.LEFT_UPPER_ARM, rx, ry, rz)
+                BoneId.LEFT_FOREARM -> mulEulerToJoint(buf, KinJoint.LEFT_FOREARM, rx, ry, rz)
+                BoneId.RIGHT_THIGH -> mulEulerToJoint(buf, KinJoint.RIGHT_THIGH, rx, ry, rz)
+                BoneId.RIGHT_SHIN -> mulEulerToJoint(buf, KinJoint.RIGHT_SHIN, rx, ry, rz)
+                BoneId.LEFT_THIGH -> mulEulerToJoint(buf, KinJoint.LEFT_THIGH, rx, ry, rz)
+                BoneId.LEFT_SHIN -> mulEulerToJoint(buf, KinJoint.LEFT_SHIN, rx, ry, rz)
                 else -> {}
             }
         }
+        return true
     }
 
-    private fun buildEditorBiomechanicalPreview(
-        editor: OterAnimationEditorScreen,
-        partialTick: Float
-    ): ThirdPersonPoseSnapshot {
-        val soa = SkeletonSoABuffer()
-        soa.resetIdentity()
-        val timeSec = (System.nanoTime() / 1_000_000_000.0).toFloat()
-        val loadW = editor.simLoad
+    private fun mulEulerToJoint(buf: SkeletonPoseBuffer, joint: KinJoint, rxDeg: Float, ryDeg: Float, rzDeg: Float) {
+        val off = joint.ordinal * 4
+        FlatMath.setQuatFromEulerYXZDeg(overrideQuatScratch, 0, rxDeg, ryDeg, rzDeg)
+        FlatMath.mulQuat(buf.localQuat, off, overrideQuatScratch, 0, overrideMulScratch, 0)
+        System.arraycopy(overrideMulScratch, 0, buf.localQuat, off, 4)
+    }
+
+    /**
+     * Точная OBB-привязка нижней грани ботинок к уровню пола после наложения эмоций/кастомных поз.
+     * Сдвигает таз, пересчитывает мир и синхронизирует хитбоксы (Single Source of Truth).
+     */
+    private fun refineGroundContactObb(bio: BiomechanicalState) {
+        if (!bio.currOnGround || bio.highFallBlend > 0.25f) return
+        val buf = bio.poseBuffer
+        JointConstraints.clampAll(buf)
+        buf.computeWorldTransforms()
+
+        val rLowestY = computeShinLowestCornerY(buf, KinJoint.RIGHT_SHIN)
+        val lLowestY = computeShinLowestCornerY(buf, KinJoint.LEFT_SHIN)
+
+        val floorBaseY = if (bio.isSneakingRaw) 22.0f else 24.0f
+        val liftL = bio.footGroundSpringL.value.coerceIn(-9.2f, 8.2f)
+        val liftR = bio.footGroundSpringR.value.coerceIn(-9.2f, 8.2f)
+
+        val targetFloorL = floorBaseY - liftL
+        val targetFloorR = floorBaseY - liftR
+        val deltaL = targetFloorL - lLowestY
+        val deltaR = targetFloorR - rLowestY
+
+        // Если обе ноги на одном уровне — ставим по самой нижней (опорной) точке ровно в 0;
+        // если одна на ступеньке — берём мягкий баланс между опорами
+        val correctionY = when {
+            liftL < -1.2f && liftR < -1.2f -> min(deltaL, deltaR)
+            abs(liftL - liftR) > 2.5f -> MotionCurves.lerp(min(deltaL, deltaR), max(deltaL, deltaR), 0.45f)
+            else -> min(deltaL, deltaR)
+        }.coerceIn(-4.5f, 6.0f)
+
+        if (abs(correctionY) > 0.02f) {
+            val pelX = buf.worldPosPx[0]
+            val pelY = (buf.worldPosPx[1] + correctionY).coerceIn(8.2f, 22.8f)
+            val pelZ = buf.worldPosPx[2]
+            buf.setOffset(KinJoint.PELVIS, pelX, pelY, pelZ)
+            buf.computeWorldTransforms()
+            bio.lastResolvedWaistY = pelY
+            bio.limbHitboxes.updateFromSkeletonBuffer(buf, bio.currPosX, bio.currPosY, bio.currPosZ, bio.currYawDeg)
+        }
+    }
+
+    private fun computeShinLowestCornerY(buf: SkeletonPoseBuffer, shinJoint: KinJoint): Float {
+        val pOff = shinJoint.ordinal * 3
+        val qOff = shinJoint.ordinal * 4
+        // Центр нижней грани ботинка с учётом смещения PlayerModelMixin (0, 6.0, -0.5)
+        FlatMath.rotateVec(buf.worldQuat, qOff, 0f, 6.0f, -0.5f, bootVecScratch, 0)
+        FlatMath.rotateVec(buf.worldQuat, qOff, 2.0f, 0f, 0f, bootAxScratch, 0)
+        FlatMath.rotateVec(buf.worldQuat, qOff, 0f, 0f, 2.0f, bootAzScratch, 0)
+        return buf.worldPosPx[pOff + 1] + bootVecScratch[1] + abs(bootAxScratch[1]) + abs(bootAzScratch[1])
+    }
+
+    /**
+     * Полноценное живое превью для 3D-вьюпорта редактора (OterAnimationEditorScreen) без аллокаций.
+     */
+    private fun buildEditorPreviewInto(editor: OterAnimationEditorScreen, out: MutableThirdPersonPoseSnapshot) {
+        val nowNs = System.nanoTime()
+        val dt = if (editorTremorTimeNs == 0L) 0.016f else ((nowNs - editorTremorTimeNs) * 1e-9f).coerceIn(0.001f, 0.04f)
+        editorTremorTimeNs = nowNs
+
+        val timeSec = (nowNs / 1_000_000_000.0).toFloat()
+        val loadW = editor.simLoad.coerceIn(0f, 1.35f)
         val fatigueW = ((0.25f - editor.simStamina) / 0.25f).coerceIn(0f, 1f)
-        val walkW = editor.simSpeed
-        val cadenceScale = 1f - 0.35f * loadW.coerceIn(0f, 1f)
-        val phase = timeSec * (4.5f + walkW * 4.5f) * cadenceScale * (if (walkW > 0.02f) 1f else 0f)
+        val walkW = MotionCurves.smootherstep(0.01f, 0.25f, editor.simSpeed)
+        val sprintW = MotionCurves.smootherstep(0.55f, 0.95f, editor.simSpeed)
+
+        // Шагаем мини-Лоренца для живой микро-дрожи в редакторе при усталости
+        val sigma = 10f; val rho = 28f; val beta = 2.6667f
+        val subDt = (dt * 0.5f).coerceAtMost(0.014f)
+        repeat(2) {
+            val dx = sigma * (edLy - edLx)
+            val dy = edLx * (rho - edLz) - edLy
+            val dz = edLx * edLy - beta * edLz
+            edLx += dx * subDt; edLy += dy * subDt; edLz += dz * subDt
+        }
+        val tremorAmp = 0.05f + fatigueW * 1.75f
+        val trX = (edLx * 0.085f * tremorAmp).coerceIn(-12f, 12f)
+        val trY = (edLy * 0.075f * tremorAmp).coerceIn(-12f, 12f)
+        val trZ = ((edLz - 24f) * 0.065f * tremorAmp).coerceIn(-12f, 12f)
+
+        val cadenceScale = (1f - 0.34f * loadW.coerceIn(0f, 1f) - 0.16f * fatigueW).coerceIn(0.45f, 1.15f)
+        val phase = timeSec * (4.4f + editor.simSpeed * 5.2f) * cadenceScale * walkW
         val sinP = sin(phase); val cosP = cos(phase)
+        val idleW = 1f - walkW
+        val contra = (sin(timeSec * 0.65f) * 0.65f + sin(timeSec * 0.33f + 1.1f) * 0.35f) * idleW
 
-        val tremorX = (sin(timeSec * 39f) * 0.6f + cos(timeSec * 57f) * 0.4f) * 4.8f * fatigueW
-        val tremorZ = (cos(timeSec * 43f) * 0.6f + sin(timeSec * 61f) * 0.4f) * 4.0f * fatigueW
-        val breath = sin(timeSec * (2.2f + fatigueW * 5.0f)) * (1f + fatigueW * 2.1f)
+        val breathFreq = 2.1f + fatigueW * 5.0f + loadW * 1.4f
+        val breathAmp = 1f + fatigueW * 2.2f + loadW * 0.65f
+        val breathWave = sin(timeSec * breathFreq) * 0.7f + sin(timeSec * breathFreq * 2f - 0.6f) * 0.3f
 
-        val stridePx = 4.0f * walkW * (1f - 0.32f * loadW).coerceIn(0.45f, 1f)
-        val liftL = max(0f, -cosP) * 2.4f * walkW
-        val liftR = max(0f, cosP) * 2.4f * walkW
-        val crouch = loadW * 0.8f + fatigueW * 0.6f
+        val buf = editorPoseBuffer
+        val comX = -sinP * 0.8f * walkW + contra * 0.6f
+        val waistY = 12f + loadW * 0.65f + fatigueW * 0.55f
+        buf.resetPose(comX, waistY, 0f)
+        buf.setLocalEulerDeg(KinJoint.PELVIS, 0f, sinP * (5.5f + 5.5f * sprintW) * walkW, cosP * 2.2f * walkW + contra * 3.0f)
 
-        TerrainFootSolver.solveLegIK((11.98f - liftL - crouch).coerceIn(5.4f, 11.99f), -sinP * stridePx, previewIkL)
-        TerrainFootSolver.solveLegIK((11.98f - liftR - crouch).coerceIn(5.4f, 11.99f), sinP * stridePx, previewIkR)
+        val crouchSlouch = loadW * 14f + fatigueW * 12f
+        val fwdLean = (4.5f + 5.5f * sprintW) * walkW
+        val chestFlex = crouchSlouch * 0.64f + fwdLean * 0.64f + breathWave * 1.5f * breathAmp
+        val lumbarFlex = crouchSlouch * 0.36f + fwdLean * 0.36f
+        val twist = -sinP * (3.8f + 4.2f * sprintW) * walkW
+        val roll = -cosP * 1.4f * walkW - contra * 1.5f
 
-        val chestFlex = (loadW * 14f + fatigueW * 12f) * 0.64f + breath * 1.5f
-        val lumbarFlex = (loadW * 14f + fatigueW * 12f) * 0.36f
-        soa.setEulerDeg(JointId.LUMBAR_SPINE, lumbarFlex, -sinP * 4f * walkW, cosP * 1.5f * walkW)
-        soa.setEulerDeg(JointId.CHEST, chestFlex, -sinP * 5f * walkW, cosP * 2.0f * walkW)
-        soa.setEulerDeg(JointId.NECK, -(chestFlex + lumbarFlex) * 0.52f, 0f, 0f)
-        soa.setEulerDeg(JointId.HEAD, -(chestFlex + lumbarFlex) * 0.34f + tremorX * 0.4f, tremorZ * 0.3f, 0f)
+        buf.setLocalEulerDeg(KinJoint.LUMBAR_SPINE, lumbarFlex, twist * 0.42f, roll * 0.4f)
+        buf.setLocalEulerDeg(KinJoint.CHEST, chestFlex, twist * 0.58f, roll * 0.6f)
+        buf.setLocalEulerDeg(KinJoint.NECK, -(chestFlex + lumbarFlex) * 0.52f, -twist * 0.35f, -roll * 0.45f)
+        buf.setLocalEulerDeg(KinJoint.HEAD, -(chestFlex + lumbarFlex) * 0.34f + trX * 0.4f, sin(timeSec * 0.75f) * 8f * idleW + trY * 0.3f, trZ * 0.35f)
 
-        val armP = sin(phase - 0.38f)
-        val rPitch = -armP * 28f * walkW + tremorX + loadW * 6f
-        val lPitch = armP * 28f * walkW - tremorX + loadW * 6f
-        val rClavLift = max(0f, (-rPitch - 35f) * 0.2f)
-        val lClavLift = max(0f, (-lPitch - 35f) * 0.2f)
-        soa.setEulerDeg(JointId.RIGHT_CLAVICLE, loadW * 8f, 0f, loadW * 11f + fatigueW * 8f - rClavLift)
-        soa.setEulerDeg(JointId.LEFT_CLAVICLE, loadW * 8f, 0f, -(loadW * 11f + fatigueW * 8f) + lClavLift)
+        val armP = sin(phase - 0.36f)
+        val foreLag = sin(phase - 0.78f)
+        val armAmp = (26f + 26f * sprintW) * walkW * (1f - loadW * 0.28f)
+        val rPitch = -armP * armAmp + loadW * 5.5f + trX * 0.6f
+        val lPitch = armP * armAmp + loadW * 5.5f - trX * 0.6f
+        val shrug = loadW * 9f + fatigueW * 6f - breathWave * 1.4f
+        val rElev = max(0f, (-rPitch - 35f) * 0.2f).coerceIn(0f, 18f)
+        val lElev = max(0f, (-lPitch - 35f) * 0.2f).coerceIn(0f, 18f)
+        val droop = loadW * 10f
 
-        soa.setEulerDeg(JointId.RIGHT_UPPER_ARM, rPitch, 0f, 4.5f + tremorZ)
-        soa.setEulerDeg(JointId.RIGHT_FOREARM, (-8f - max(0f, -armP) * 22f * walkW).coerceIn(-135f, -2f), 0f, 0f)
-        soa.setEulerDeg(JointId.LEFT_UPPER_ARM, lPitch, 0f, -4.5f - tremorZ)
-        soa.setEulerDeg(JointId.LEFT_FOREARM, (-8f - max(0f, armP) * 22f * walkW).coerceIn(-135f, -2f), 0f, 0f)
+        buf.setLocalEulerDeg(KinJoint.RIGHT_CLAVICLE, shrug, 0f, droop - rElev)
+        buf.setLocalEulerDeg(KinJoint.LEFT_CLAVICLE, shrug, 0f, -droop + lElev)
+        buf.setLocalEulerDeg(KinJoint.RIGHT_UPPER_ARM, rPitch, trY * 0.3f, 4.2f + loadW * 3f + trZ * 0.45f)
+        buf.setLocalHingeXRad(KinJoint.RIGHT_FOREARM, (-8f - 42f * sprintW - max(0f, -foreLag) * 22f * walkW).coerceIn(-135f, -2f) * KIN_DEG_TO_RAD)
+        buf.setLocalEulerDeg(KinJoint.LEFT_UPPER_ARM, lPitch, -trY * 0.3f, -4.2f - loadW * 3f - trZ * 0.45f)
+        buf.setLocalHingeXRad(KinJoint.LEFT_FOREARM, (-8f - 42f * sprintW - max(0f, foreLag) * 22f * walkW).coerceIn(-135f, -2f) * KIN_DEG_TO_RAD)
 
-        soa.setEulerDeg(JointId.RIGHT_THIGH, previewIkR[0] * RAD_TO_DEG, 0f, 1.8f)
-        soa.setEulerDeg(JointId.RIGHT_SHIN, previewIkR[1] * RAD_TO_DEG, 0f, 0f)
-        soa.setEulerDeg(JointId.LEFT_THIGH, previewIkL[0] * RAD_TO_DEG, 0f, -1.8f)
-        soa.setEulerDeg(JointId.LEFT_SHIN, previewIkL[1] * RAD_TO_DEG, 0f, 0f)
+        buf.computeWorldTransforms()
+        val ik = buf.ikSolver
+        val stridePx = (3.8f + 2.6f * sprintW) * walkW * (1f - 0.30f * loadW).coerceIn(0.45f, 1f)
+        val liftL = max(0f, -cosP) * (2.4f + 2.2f * sprintW) * walkW + max(0f, -contra) * 0.45f
+        val liftR = max(0f, cosP) * (2.4f + 2.2f * sprintW) * walkW + max(0f, contra) * 0.45f
 
+        val lHipOff = KinJoint.LEFT_THIGH.ordinal * 3
+        val rHipOff = KinJoint.RIGHT_THIGH.ordinal * 3
+        val lhx = buf.worldPosPx[lHipOff]; val lhy = buf.worldPosPx[lHipOff + 1]; val lhz = buf.worldPosPx[lHipOff + 2]
+        val rhx = buf.worldPosPx[rHipOff]; val rhy = buf.worldPosPx[rHipOff + 1]; val rhz = buf.worldPosPx[rHipOff + 2]
+
+        val gLZ = lhz + sinP * stridePx
+        val gLY = (24.0f - liftL - (abs(sinP * stridePx) / 12f) * 1.3f).coerceIn(lhy + 4f, lhy + 11.9f)
+        ik.solve(lhx, lhy, lhz, lhx + max(0f, contra) * 0.3f, gLY, gLZ, lhx + 0.5f, lhy + 5f, lhz - 18f, 6f, 6f, true)
+        buf.setLocalFromWorldQuat(KinJoint.LEFT_THIGH, ik.upperWorldQuat, 0)
+        buf.setLocalHingeXRad(KinJoint.LEFT_SHIN, ik.lowerHingeXRad)
+
+        val gRZ = rhz - sinP * stridePx
+        val gRY = (24.0f - liftR - (abs(sinP * stridePx) / 12f) * 1.3f).coerceIn(rhy + 4f, rhy + 11.9f)
+        ik.solve(rhx, rhy, rhz, rhx - max(0f, -contra) * 0.3f, gRY, gRZ, rhx - 0.5f, rhy + 5f, rhz - 18f, 6f, 6f, true)
+        buf.setLocalFromWorldQuat(KinJoint.RIGHT_THIGH, ik.upperWorldQuat, 0)
+        buf.setLocalHingeXRad(KinJoint.RIGHT_SHIN, ik.lowerHingeXRad)
+
+        // Накладываем редактируемый клип сверху
         val pose = editor.evaluateCurrentPose()
         for ((bone, tr) in pose) {
             if (tr == BoneTransform.IDENTITY) continue
+            val q = tr.toQuat()
+            overrideQuatScratch[0] = q.x; overrideQuatScratch[1] = q.y; overrideQuatScratch[2] = q.z; overrideQuatScratch[3] = q.w
             when (bone) {
                 BoneId.TORSO -> {
-                    val qH = Quatf.IDENTITY.slerp(tr.toQuat(), 0.5f)
-                    soa.slerpJointTo(JointId.LUMBAR_SPINE, qH, 0.85f)
-                    soa.slerpJointTo(JointId.CHEST, qH, 0.85f)
+                    FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.LUMBAR_SPINE.ordinal * 4, overrideQuatScratch, 0, 0.50f)
+                    FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.CHEST.ordinal * 4, overrideQuatScratch, 0, 0.55f)
                 }
-                BoneId.HEAD -> soa.slerpJointTo(JointId.HEAD, tr.toQuat(), 0.85f)
-                BoneId.RIGHT_UPPER_ARM -> soa.slerpJointTo(JointId.RIGHT_UPPER_ARM, tr.toQuat(), 0.9f)
-                BoneId.RIGHT_FOREARM -> soa.slerpJointTo(JointId.RIGHT_FOREARM, tr.toQuat(), 0.9f)
-                BoneId.LEFT_UPPER_ARM -> soa.slerpJointTo(JointId.LEFT_UPPER_ARM, tr.toQuat(), 0.9f)
-                BoneId.LEFT_FOREARM -> soa.slerpJointTo(JointId.LEFT_FOREARM, tr.toQuat(), 0.9f)
-                BoneId.RIGHT_THIGH -> soa.slerpJointTo(JointId.RIGHT_THIGH, tr.toQuat(), 0.9f)
-                BoneId.RIGHT_SHIN -> soa.slerpJointTo(JointId.RIGHT_SHIN, tr.toQuat(), 0.9f)
-                BoneId.LEFT_THIGH -> soa.slerpJointTo(JointId.LEFT_THIGH, tr.toQuat(), 0.9f)
-                BoneId.LEFT_SHIN -> soa.slerpJointTo(JointId.LEFT_SHIN, tr.toQuat(), 0.9f)
+                BoneId.HEAD -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.HEAD.ordinal * 4, overrideQuatScratch, 0, 0.85f)
+                BoneId.RIGHT_UPPER_ARM -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.RIGHT_UPPER_ARM.ordinal * 4, overrideQuatScratch, 0, 0.9f)
+                BoneId.RIGHT_FOREARM -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.RIGHT_FOREARM.ordinal * 4, overrideQuatScratch, 0, 0.9f)
+                BoneId.LEFT_UPPER_ARM -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.LEFT_UPPER_ARM.ordinal * 4, overrideQuatScratch, 0, 0.9f)
+                BoneId.LEFT_FOREARM -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.LEFT_FOREARM.ordinal * 4, overrideQuatScratch, 0, 0.9f)
+                BoneId.RIGHT_THIGH -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.RIGHT_THIGH.ordinal * 4, overrideQuatScratch, 0, 0.9f)
+                BoneId.RIGHT_SHIN -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.RIGHT_SHIN.ordinal * 4, overrideQuatScratch, 0, 0.9f)
+                BoneId.LEFT_THIGH -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.LEFT_THIGH.ordinal * 4, overrideQuatScratch, 0, 0.9f)
+                BoneId.LEFT_SHIN -> FlatMath.slerpQuatInPlace(buf.localQuat, KinJoint.LEFT_SHIN.ordinal * 4, overrideQuatScratch, 0, 0.9f)
                 else -> {}
             }
         }
 
-        soa.clampAllDof()
-        soa.computeWorldRotations()
-        val waistY = postSolveGroundWaistY(soa, 12f, 0f, 0f, onGround = true, isSneaking = false, vaultW = 0f, vaultPhase = 0f)
-        @Suppress("UNUSED_VARIABLE") val unused = partialTick
-        return projectSoAToSnapshot(soa, 0f, waistY, 0f, 0f)
+        JointConstraints.clampAll(buf)
+        buf.computeWorldTransforms()
+
+        val minFloorDelta = min(24.0f - computeShinLowestCornerY(buf, KinJoint.RIGHT_SHIN), 24.0f - computeShinLowestCornerY(buf, KinJoint.LEFT_SHIN))
+        if (abs(minFloorDelta) > 0.02f) {
+            buf.setOffset(KinJoint.PELVIS, buf.worldPosPx[0], (buf.worldPosPx[1] + minFloorDelta).coerceIn(8.5f, 22.0f), buf.worldPosPx[2])
+            buf.computeWorldTransforms()
+        }
+
+        val chestScale = 1f + breathWave * 0.014f * breathAmp
+        buf.exportToSnapshot(out, chestScale, 1f, chestScale)
     }
 
-    private fun snapshotFromStaticPose(pose: Map<BoneId, BoneTransform>): ThirdPersonPoseSnapshot {
+    private fun writeStaticPoseToMutable(pose: Map<BoneId, BoneTransform>, out: MutableThirdPersonPoseSnapshot) {
         val pelvis = pose[BoneId.PELVIS] ?: BoneTransform.IDENTITY
         val torso = pose[BoneId.TORSO] ?: BoneTransform.IDENTITY
         val head = pose[BoneId.HEAD] ?: BoneTransform.IDENTITY
@@ -493,46 +446,41 @@ object BiomechanicalSolver {
         val lThigh = pose[BoneId.LEFT_THIGH] ?: BoneTransform.IDENTITY
         val lShin = pose[BoneId.LEFT_SHIN] ?: BoneTransform.IDENTITY
 
-        val rHeight = 6f * cos(rThigh.rotDeg.x * DEG_TO_RAD) + 6f * cos((rThigh.rotDeg.x + rShin.rotDeg.x.coerceAtLeast(0f)) * DEG_TO_RAD)
-        val lHeight = 6f * cos(lThigh.rotDeg.x * DEG_TO_RAD) + 6f * cos((lThigh.rotDeg.x + lShin.rotDeg.x.coerceAtLeast(0f)) * DEG_TO_RAD)
-        val groundDrop = 12f - max(rHeight, lHeight).coerceIn(3f, 12f)
+        val rH = 6f * cos(rThigh.rotDeg.x * DEG_TO_RAD) + 6f * cos((rThigh.rotDeg.x + rShin.rotDeg.x.coerceAtLeast(0f)) * DEG_TO_RAD)
+        val lH = 6f * cos(lThigh.rotDeg.x * DEG_TO_RAD) + 6f * cos((lThigh.rotDeg.x + lShin.rotDeg.x.coerceAtLeast(0f)) * DEG_TO_RAD)
+        val groundDrop = 12f - max(rH, lH).coerceIn(3f, 12f)
 
         val waistPos = Vec3f(pelvis.offsetPx.x, 12f + groundDrop + pelvis.offsetPx.y, pelvis.offsetPx.z)
         val qPelvis = pelvis.toQuat()
-        val qTorsoWorld = (qPelvis * torso.toQuat()).normalized()
-        val neckPos = waistPos + qTorsoWorld.rotateVec(Vec3f(0f, -12f, 0f))
-        val rShoulderPos = waistPos + qTorsoWorld.rotateVec(Vec3f(-5f, -10f, 0f))
-        val lShoulderPos = waistPos + qTorsoWorld.rotateVec(Vec3f(5f, -10f, 0f))
-        val rHipPos = waistPos + qPelvis.rotateVec(Vec3f(-1.9f, 0f, 0f))
-        val lHipPos = waistPos + qPelvis.rotateVec(Vec3f(1.9f, 0f, 0f))
+        val qTorsoW = (qPelvis * torso.toQuat()).normalized()
+        val neckPos = waistPos + qTorsoW.rotateVec(Vec3f(0f, -12f, 0f))
 
+        fun write(p: Vec3f, q: Quatf, s: Vec3f, dst: MutableThirdPersonPoseSnapshot.MutablePart) {
+            val e = q.toEulerZYXRad()
+            dst.set(p.x, p.y, p.z, e.x, e.y, e.z, s.x, s.y, s.z)
+        }
+
+        write(neckPos, qTorsoW, torso.scale, out.body)
+        write(neckPos, (qTorsoW * head.toQuat()).normalized(), head.scale, out.head)
+        write(waistPos + qTorsoW.rotateVec(Vec3f(-5f, -10f, 0f)), (qTorsoW * rUpper.toQuat()).normalized(), rUpper.scale, out.rightUpperArm)
+        write(Vec3f(0f, 4f, -0.5f), rFore.toQuat(), rFore.scale, out.rightForearm)
+        write(waistPos + qTorsoW.rotateVec(Vec3f(5f, -10f, 0f)), (qTorsoW * lUpper.toQuat()).normalized(), lUpper.scale, out.leftUpperArm)
+        write(Vec3f(0f, 4f, -0.5f), lFore.toQuat(), lFore.scale, out.leftForearm)
+        write(waistPos + qPelvis.rotateVec(Vec3f(-1.9f, 0f, 0f)), (qPelvis * rThigh.toQuat()).normalized(), rThigh.scale, out.rightThigh)
+        write(Vec3f(0f, 6f, 0.5f), rShin.toQuat(), rShin.scale, out.rightShin)
+        write(waistPos + qPelvis.rotateVec(Vec3f(1.9f, 0f, 0f)), (qPelvis * lThigh.toQuat()).normalized(), lThigh.scale, out.leftThigh)
+        write(Vec3f(0f, 6f, 0.5f), lShin.toQuat(), lShin.scale, out.leftShin)
+    }
+
+    private fun snapshotFromMutable(m: MutableThirdPersonPoseSnapshot): ThirdPersonPoseSnapshot {
+        fun p(s: MutableThirdPersonPoseSnapshot.MutablePart) =
+            ThirdPersonPartPose(s.xPx, s.yPx, s.zPx, s.xRotRad, s.yRotRad, s.zRotRad, s.scaleX, s.scaleY, s.scaleZ)
         return ThirdPersonPoseSnapshot(
-            body = part(neckPos, qTorsoWorld, torso.scale),
-            head = part(neckPos, (qTorsoWorld * head.toQuat()).normalized(), head.scale),
-            rightUpperArm = part(rShoulderPos, (qTorsoWorld * rUpper.toQuat()).normalized(), rUpper.scale),
-            rightForearm = part(Vec3f(0f, 4f, -0.5f), rFore.toQuat(), rFore.scale),
-            leftUpperArm = part(lShoulderPos, (qTorsoWorld * lUpper.toQuat()).normalized(), lUpper.scale),
-            leftForearm = part(Vec3f(0f, 4f, -0.5f), lFore.toQuat(), lFore.scale),
-            rightThigh = part(rHipPos, (qPelvis * rThigh.toQuat()).normalized(), rThigh.scale),
-            rightShin = part(Vec3f(0f, 6f, 0.5f), rShin.toQuat(), rShin.scale),
-            leftThigh = part(lHipPos, (qPelvis * lThigh.toQuat()).normalized(), lThigh.scale),
-            leftShin = part(Vec3f(0f, 6f, 0.5f), lShin.toQuat(), lShin.scale)
+            p(m.body), p(m.head),
+            p(m.rightUpperArm), p(m.rightForearm),
+            p(m.leftUpperArm), p(m.leftForearm),
+            p(m.rightThigh), p(m.rightShin),
+            p(m.leftThigh), p(m.leftShin)
         )
     }
-
-    private fun part(posPx: Vec3f, q: Quatf, scale: Vec3f = Vec3f.ONE): ThirdPersonPartPose {
-        val e = q.toEulerZYXRad()
-        return ThirdPersonPartPose(posPx.x, posPx.y, posPx.z, e.x, e.y, e.z, scale.x, scale.y, scale.z)
-    }
-
-    private fun lerp(a: Float, b: Float, t: Float) = a + (b - a) * t
-
-    private fun wrapDeg(d: Float): Float {
-        var r = d % 360f
-        if (r >= 180f) r -= 360f
-        if (r < -180f) r += 360f
-        return r
-    }
-
-    private fun lerpAngleDeg(a: Float, b: Float, t: Float): Float = a + wrapDeg(b - a) * t
 }

@@ -45,6 +45,31 @@ data class ThirdPersonPoseSnapshot(
     val leftShin: ThirdPersonPartPose
 )
 
+class MutableThirdPersonPoseSnapshot {
+    class MutablePart(
+        var xPx: Float = 0f, var yPx: Float = 0f, var zPx: Float = 0f,
+        var xRotRad: Float = 0f, var yRotRad: Float = 0f, var zRotRad: Float = 0f,
+        var scaleX: Float = 1f, var scaleY: Float = 1f, var scaleZ: Float = 1f
+    ) {
+        fun set(x: Float, y: Float, z: Float, rx: Float, ry: Float, rz: Float, sx: Float, sy: Float, sz: Float) {
+            xPx = x; yPx = y; zPx = z
+            xRotRad = rx; yRotRad = ry; zRotRad = rz
+            scaleX = sx; scaleY = sy; scaleZ = sz
+        }
+    }
+
+    val body = MutablePart()
+    val head = MutablePart()
+    val rightUpperArm = MutablePart()
+    val rightForearm = MutablePart()
+    val leftUpperArm = MutablePart()
+    val leftForearm = MutablePart()
+    val rightThigh = MutablePart()
+    val rightShin = MutablePart()
+    val leftThigh = MutablePart()
+    val leftShin = MutablePart()
+}
+
 /**
  * Данные состояния анимации, хранящиеся на сущности игрока через NeoForge Data Attachments
  * (на клиенте и на сервере).
@@ -75,6 +100,9 @@ object OterAnimationBridge {
 
     @Volatile
     var thirdPersonPoseProvider: ((playerUuid: UUID, partialTick: Float) -> ThirdPersonPoseSnapshot?)? = null
+
+    @Volatile
+    var populatePoseProvider: ((playerUuid: UUID, partialTick: Float, out: MutableThirdPersonPoseSnapshot) -> Boolean)? = null
 
     fun sendEmoteToServer(emoteOrdinal: Int, flags: Byte = 0) {
         ClientPacketDistributor.sendToServer(

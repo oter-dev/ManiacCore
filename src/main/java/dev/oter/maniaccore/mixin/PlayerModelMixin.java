@@ -3,11 +3,13 @@ package dev.oter.maniaccore.mixin;
 import com.mojang.blaze3d.vertex.PoseStack;
 import dev.oter.maniaccore.Maniaccore;
 import dev.oter.maniaccore.animation.AvatarRenderStateExt;
+import dev.oter.maniaccore.animation.MutableThirdPersonPoseSnapshot;
 import dev.oter.maniaccore.animation.OterAnimationBridge;
 import dev.oter.maniaccore.animation.OterSegmentedPlayerModel;
 import dev.oter.maniaccore.animation.ThirdPersonPartPose;
 import dev.oter.maniaccore.animation.ThirdPersonPoseSnapshot;
 import kotlin.jvm.functions.Function2;
+import kotlin.jvm.functions.Function3;
 import net.minecraft.client.model.HumanoidModel;
 import net.minecraft.client.model.PlayerModel;
 import net.minecraft.client.model.geom.ModelPart;
@@ -57,6 +59,8 @@ public abstract class PlayerModelMixin extends HumanoidModel<AvatarRenderState> 
     @Shadow @Final public ModelPart rightSleeve;
     @Shadow @Final public ModelPart leftPants;
     @Shadow @Final public ModelPart rightPants;
+
+    @Unique private final MutableThirdPersonPoseSnapshot oter$poseScratch = new MutableThirdPersonPoseSnapshot();
 
     @Unique private ModelPart oter$rightForearm;
     @Unique private ModelPart oter$rightForearmSleeve;
@@ -268,14 +272,37 @@ public abstract class PlayerModelMixin extends HumanoidModel<AvatarRenderState> 
             return;
         }
 
-        Function2<UUID, Float, ThirdPersonPoseSnapshot> provider = OterAnimationBridge.INSTANCE.getThirdPersonPoseProvider();
-        if (provider == null) return;
         if (!(state instanceof AvatarRenderStateExt ext)) return;
 
         UUID uuid = ext.oter$getPlayerUuid();
         if (uuid == null) return;
 
         float pt = ext.oter$getPartialTick();
+
+        Function3<UUID, Float, MutableThirdPersonPoseSnapshot, Boolean> pop =
+                OterAnimationBridge.INSTANCE.getPopulatePoseProvider();
+        if (pop != null && Boolean.TRUE.equals(pop.invoke(uuid, pt, this.oter$poseScratch))) {
+            if (!oter$loggedActive) {
+                oter$loggedActive = true;
+                Maniaccore.Companion.getLOGGER().info("[OterEmotes] 3rd-person seamless segmented rig active for {}", uuid);
+            }
+
+            oter$applyMutablePart(this.body, this.oter$poseScratch.getBody());
+            oter$applyMutablePart(this.head, this.oter$poseScratch.getHead());
+            oter$applyMutablePart(this.rightArm, this.oter$poseScratch.getRightUpperArm());
+            oter$applyMutablePart(this.oter$rightForearm, this.oter$poseScratch.getRightForearm());
+            oter$applyMutablePart(this.leftArm, this.oter$poseScratch.getLeftUpperArm());
+            oter$applyMutablePart(this.oter$leftForearm, this.oter$poseScratch.getLeftForearm());
+            oter$applyMutablePart(this.rightLeg, this.oter$poseScratch.getRightThigh());
+            oter$applyMutablePart(this.oter$rightShin, this.oter$poseScratch.getRightShin());
+            oter$applyMutablePart(this.leftLeg, this.oter$poseScratch.getLeftThigh());
+            oter$applyMutablePart(this.oter$leftShin, this.oter$poseScratch.getLeftShin());
+            return;
+        }
+
+        Function2<UUID, Float, ThirdPersonPoseSnapshot> provider = OterAnimationBridge.INSTANCE.getThirdPersonPoseProvider();
+        if (provider == null) return;
+
         ThirdPersonPoseSnapshot pose = provider.invoke(uuid, pt);
         if (pose == null) return;
 
@@ -315,6 +342,19 @@ public abstract class PlayerModelMixin extends HumanoidModel<AvatarRenderState> 
             poseStack.mulPose(new Quaternionf().rotationZYX(forearm.zRot, forearm.yRot, forearm.xRot));
             poseStack.translate(0.0f, -ELBOW_PIVOT_Y / 16.0f, -ELBOW_PIVOT_Z / 16.0f);
         }
+    }
+
+    @Unique
+    private static void oter$applyMutablePart(ModelPart part, MutableThirdPersonPoseSnapshot.MutablePart p) {
+        part.x = p.getXPx();
+        part.y = p.getYPx();
+        part.z = p.getZPx();
+        part.xRot = p.getXRotRad();
+        part.yRot = p.getYRotRad();
+        part.zRot = p.getZRotRad();
+        part.xScale = p.getScaleX();
+        part.yScale = p.getScaleY();
+        part.zScale = p.getScaleZ();
     }
 
     @Unique
